@@ -1,10 +1,8 @@
 package tui
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -186,17 +184,8 @@ func text(s b.Surface) (b.Surface, Spec) {
 	}}
 }
 
-// field is one property of a form schema.
-type field struct {
-	Name     string
-	Title    string
-	Type     string
-	Enum     []string
-	Required bool
-}
-
 func form(s b.Surface, schema json.RawMessage) (b.Surface, Spec) {
-	fields := schemaFields(schema)
+	fields := driver.SchemaFields(schema)
 	if len(fields) == 0 {
 		// No usable schema: take the object as JSON.
 		s = s.Add(b.TextField(idAnswer, a2ui.StringLiteral("Answer (JSON object)")))
@@ -250,7 +239,7 @@ func form(s b.Surface, schema json.RawMessage) (b.Surface, Spec) {
 }
 
 // formValues converts the surface's field values to the schema's types.
-func formValues(fields []field, values map[string]any) (map[string]any, error) {
+func formValues(fields []driver.Field, values map[string]any) (map[string]any, error) {
 	out := map[string]any{}
 	for _, f := range fields {
 		v := values["f."+f.Name]
@@ -262,24 +251,12 @@ func formValues(fields []field, values map[string]any) (map[string]any, error) {
 		case bool:
 			out[f.Name] = x
 		case string:
-			if x == "" {
-				break
+			v, ok, err := f.Parse(x)
+			if err != nil {
+				return nil, err
 			}
-			switch f.Type {
-			case "integer":
-				n, err := strconv.ParseInt(x, 10, 64)
-				if err != nil {
-					return nil, fmt.Errorf("%s: not a whole number", f.Title)
-				}
-				out[f.Name] = n
-			case "number":
-				n, err := strconv.ParseFloat(x, 64)
-				if err != nil {
-					return nil, fmt.Errorf("%s: not a number", f.Title)
-				}
-				out[f.Name] = n
-			default:
-				out[f.Name] = x
+			if ok {
+				out[f.Name] = v
 			}
 		}
 		if _, ok := out[f.Name]; !ok && f.Required {
@@ -287,45 +264,4 @@ func formValues(fields []field, values map[string]any) (map[string]any, error) {
 		}
 	}
 	return out, nil
-}
-
-// schemaFields reads the flat properties of a JSON Schema, in the order they
-// are written.
-func schemaFields(schema json.RawMessage) []field {
-	var s struct {
-		Properties json.RawMessage `json:"properties"`
-		Required   []string        `json:"required"`
-	}
-	if len(schema) == 0 || json.Unmarshal(schema, &s) != nil || len(s.Properties) == 0 {
-		return nil
-	}
-	dec := json.NewDecoder(bytes.NewReader(s.Properties))
-	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return nil
-	}
-	var out []field
-	for dec.More() {
-		t, err := dec.Token()
-		if err != nil {
-			return nil
-		}
-		name, _ := t.(string)
-		var p struct {
-			Type  string `json:"type"`
-			Title string `json:"title"`
-			Enum  []any  `json:"enum"`
-		}
-		if err := dec.Decode(&p); err != nil {
-			return nil
-		}
-		f := field{Name: name, Title: p.Title, Type: p.Type, Required: slices.Contains(s.Required, name)}
-		if f.Title == "" {
-			f.Title = name
-		}
-		for _, e := range p.Enum {
-			f.Enum = append(f.Enum, fmt.Sprint(e))
-		}
-		out = append(out, f)
-	}
-	return out
 }

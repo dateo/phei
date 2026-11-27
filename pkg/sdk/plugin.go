@@ -65,16 +65,16 @@ func (s *server) Describe(ctx context.Context, _ *pb.Empty) (*pb.Info, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := info.Capabilities
-	return &pb.Info{
-		Name:    info.Name,
-		Version: info.Version,
-		Capabilities: &pb.Capabilities{
-			Buttons: c.Buttons, FreeText: c.FreeText, Forms: c.Forms, Threads: c.Threads,
-			EditInPlace: c.EditInPlace, Inbound: c.Inbound, Secure: c.Secure,
-		},
-		Components: info.Components,
-	}, nil
+	out := &pb.Info{
+		Name:         info.Name,
+		Version:      info.Version,
+		Capabilities: capsToPB(info.Capabilities),
+		Components:   info.Components,
+	}
+	for _, c := range info.Channels {
+		out.Channels = append(out.Channels, &pb.Channel{Name: c.Name, Capabilities: capsToPB(c.Capabilities), Components: c.Components})
+	}
+	return out, nil
 }
 
 func (s *server) Configure(ctx context.Context, req *pb.ConfigureRequest) (*pb.Empty, error) {
@@ -95,22 +95,33 @@ func (s *server) Update(ctx context.Context, req *pb.UpdateRequest) (*pb.Empty, 
 
 func (s *server) Close(ctx context.Context, req *pb.CloseRequest) (*pb.Empty, error) {
 	return &pb.Empty{}, s.impl.Close(ctx, req.Ref, driver.Close{
-		Outcome: req.Outcome, AnsweredBy: req.AnsweredBy, AnsweredVia: req.AnsweredVia,
+		Outcome: req.Outcome, AnsweredBy: req.AnsweredBy, AnsweredVia: req.AnsweredVia, Value: req.ValueJson,
 	})
 }
 
 func (s *server) HandleInbound(ctx context.Context, req *pb.InboundRequest) (*pb.InboundResponse, error) {
 	resp, err := s.impl.HandleInbound(ctx, driver.InboundRequest{
-		Method: req.Method, Path: req.Path, Header: req.Header, Body: req.Body,
+		Method: req.Method, Path: req.Path, Header: req.Header, Body: req.Body, Channel: req.Channel,
 	})
 	if err != nil {
 		return nil, err
 	}
-	out := &pb.InboundResponse{Status: int32(resp.Status), Header: resp.Header, Body: resp.Body}
-	for _, a := range resp.Answers {
-		out.Answers = append(out.Answers, answerToPB(a))
+	return inboundToPB(resp), nil
+}
+
+func (s *server) CompleteInbound(ctx context.Context, req *pb.InboundCompletion) (*pb.InboundResponse, error) {
+	var results []driver.AnswerResult
+	for _, r := range req.Results {
+		results = append(results, driver.AnswerResult{
+			QuestionID: r.QuestionId, Accepted: r.Accepted, Error: r.Error, Status: r.Status,
+			AnsweredBy: r.AnsweredBy, AnsweredVia: r.AnsweredVia, Value: r.ValueJson,
+		})
 	}
-	return out, nil
+	resp, err := s.impl.CompleteInbound(ctx, req.Token, results)
+	if err != nil {
+		return nil, err
+	}
+	return inboundToPB(resp), nil
 }
 
 func (s *server) Answers(_ *pb.Empty, stream grpc.ServerStreamingServer[pb.Answer]) error {
@@ -145,17 +156,16 @@ func (c *Client) Describe(ctx context.Context) (driver.Info, error) {
 	if err != nil {
 		return driver.Info{}, err
 	}
-	caps := info.GetCapabilities()
-	return driver.Info{
-		Name:    info.Name,
-		Version: info.Version,
-		Capabilities: driver.Capabilities{
-			Buttons: caps.GetButtons(), FreeText: caps.GetFreeText(), Forms: caps.GetForms(),
-			Threads: caps.GetThreads(), EditInPlace: caps.GetEditInPlace(), Inbound: caps.GetInbound(),
-			Secure: caps.GetSecure(),
-		},
-		Components: info.Components,
-	}, nil
+	out := driver.Info{
+		Name:         info.Name,
+		Version:      info.Version,
+		Capabilities: capsFromPB(info.GetCapabilities()),
+		Components:   info.Components,
+	}
+	for _, c := range info.Channels {
+		out.Channels = append(out.Channels, driver.Channel{Name: c.Name, Capabilities: capsFromPB(c.GetCapabilities()), Components: c.Components})
+	}
+	return out, nil
 }
 
 func (c *Client) Configure(ctx context.Context, config json.RawMessage) error {
@@ -178,23 +188,34 @@ func (c *Client) Update(ctx context.Context, ref string, d driver.Delivery) erro
 
 func (c *Client) Close(ctx context.Context, ref string, cl driver.Close) error {
 	_, err := c.c.Close(ctx, &pb.CloseRequest{
-		Ref: ref, Outcome: cl.Outcome, AnsweredBy: cl.AnsweredBy, AnsweredVia: cl.AnsweredVia,
+		Ref: ref, Outcome: cl.Outcome, AnsweredBy: cl.AnsweredBy, AnsweredVia: cl.AnsweredVia, ValueJson: cl.Value,
 	})
 	return err
 }
 
 func (c *Client) HandleInbound(ctx context.Context, req driver.InboundRequest) (driver.InboundResponse, error) {
 	resp, err := c.c.HandleInbound(ctx, &pb.InboundRequest{
-		Method: req.Method, Path: req.Path, Header: req.Header, Body: req.Body,
+		Method: req.Method, Path: req.Path, Header: req.Header, Body: req.Body, Channel: req.Channel,
 	})
 	if err != nil {
 		return driver.InboundResponse{}, err
 	}
-	out := driver.InboundResponse{Status: int(resp.Status), Header: resp.Header, Body: resp.Body}
-	for _, a := range resp.Answers {
-		out.Answers = append(out.Answers, answerFromPB(a))
+	return inboundFromPB(resp), nil
+}
+
+func (c *Client) CompleteInbound(ctx context.Context, token string, results []driver.AnswerResult) (driver.InboundResponse, error) {
+	req := &pb.InboundCompletion{Token: token}
+	for _, r := range results {
+		req.Results = append(req.Results, &pb.AnswerResult{
+			QuestionId: r.QuestionID, Accepted: r.Accepted, Error: r.Error, Status: r.Status,
+			AnsweredBy: r.AnsweredBy, AnsweredVia: r.AnsweredVia, ValueJson: r.Value,
+		})
 	}
-	return out, nil
+	resp, err := c.c.CompleteInbound(ctx, req)
+	if err != nil {
+		return driver.InboundResponse{}, err
+	}
+	return inboundFromPB(resp), nil
 }
 
 // Answers streams until ctx ends or the plugin goes away.
@@ -229,7 +250,7 @@ func toPB(d driver.Delivery) *pb.Delivery {
 		Session:   &pb.Session{Id: d.Session.ID, Agent: d.Session.Agent, Principal: d.Session.Principal},
 		Recipient: d.Recipient, Title: d.Title, Text: d.Text, Percent: d.Percent, Status: d.Status,
 		Urgency: d.Urgency, Kind: d.Kind, DefaultJson: d.Default, SurfaceJson: d.Surface,
-		AnswerUrl: d.AnswerURL, Sensitive: d.Sensitive,
+		AnswerUrl: d.AnswerURL, Sensitive: d.Sensitive, SchemaJson: d.Schema, Channel: d.Channel,
 	}
 	for _, o := range d.Options {
 		out.Options = append(out.Options, &pb.Option{Id: o.ID, Label: o.Label})
@@ -247,7 +268,7 @@ func fromPB(d *pb.Delivery) driver.Delivery {
 		Session:   driver.Session{ID: s.GetId(), Agent: s.GetAgent(), Principal: s.GetPrincipal()},
 		Recipient: d.Recipient, Title: d.Title, Text: d.Text, Percent: d.Percent, Status: d.Status,
 		Urgency: d.Urgency, Kind: d.Kind, Default: d.DefaultJson, Surface: d.SurfaceJson,
-		AnswerURL: d.AnswerUrl, Sensitive: d.Sensitive,
+		AnswerURL: d.AnswerUrl, Sensitive: d.Sensitive, Schema: d.SchemaJson, Channel: d.Channel,
 	}
 	for _, o := range d.Options {
 		out.Options = append(out.Options, driver.Option{ID: o.Id, Label: o.Label})
@@ -256,9 +277,39 @@ func fromPB(d *pb.Delivery) driver.Delivery {
 }
 
 func answerToPB(a driver.Answer) *pb.Answer {
-	return &pb.Answer{QuestionId: a.QuestionID, Identity: a.Identity, ValueJson: a.Value}
+	return &pb.Answer{QuestionId: a.QuestionID, Identity: a.Identity, ValueJson: a.Value, Channel: a.Channel, IdentityKey: a.IdentityKey}
 }
 
 func answerFromPB(a *pb.Answer) driver.Answer {
-	return driver.Answer{QuestionID: a.QuestionId, Identity: a.Identity, Value: a.ValueJson}
+	return driver.Answer{QuestionID: a.QuestionId, Identity: a.Identity, Value: a.ValueJson, Channel: a.Channel, IdentityKey: a.IdentityKey}
+}
+
+func inboundToPB(r driver.InboundResponse) *pb.InboundResponse {
+	out := &pb.InboundResponse{Status: int32(r.Status), Header: r.Header, Body: r.Body, DeferToken: r.DeferToken}
+	for _, a := range r.Answers {
+		out.Answers = append(out.Answers, answerToPB(a))
+	}
+	return out
+}
+
+func inboundFromPB(r *pb.InboundResponse) driver.InboundResponse {
+	out := driver.InboundResponse{Status: int(r.Status), Header: r.Header, Body: r.Body, DeferToken: r.DeferToken}
+	for _, a := range r.Answers {
+		out.Answers = append(out.Answers, answerFromPB(a))
+	}
+	return out
+}
+
+func capsToPB(c driver.Capabilities) *pb.Capabilities {
+	return &pb.Capabilities{
+		Buttons: c.Buttons, FreeText: c.FreeText, Forms: c.Forms, Threads: c.Threads,
+		EditInPlace: c.EditInPlace, Inbound: c.Inbound, Secure: c.Secure,
+	}
+}
+
+func capsFromPB(c *pb.Capabilities) driver.Capabilities {
+	return driver.Capabilities{
+		Buttons: c.GetButtons(), FreeText: c.GetFreeText(), Forms: c.GetForms(), Threads: c.GetThreads(),
+		EditInPlace: c.GetEditInPlace(), Inbound: c.GetInbound(), Secure: c.GetSecure(),
+	}
 }

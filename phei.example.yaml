@@ -52,3 +52,12 @@ users:
 drivers:
   echo:
     prefix: "[phei] "
+  # Teams and Outlook, see docs/microsoft.md. Users need
+  # addresses.teams (Entra object id) and addresses.outlook (mailbox).
+  # microsoft:
+  #   tenant_id: 00000000-0000-0000-0000-000000000000
+  #   app_id: 00000000-0000-0000-0000-000000000000
+  #   app_secret_env: PHEI_MS_SECRET
+  #   outlook:
+  #     sender: phei@example.com
+  #     originator_id: 00000000-0000-0000-0000-000000000000

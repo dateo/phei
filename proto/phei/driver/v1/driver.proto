@@ -22,8 +22,13 @@ service Driver {
   // Close tells the driver a delivery is settled elsewhere or withdrawn.
   rpc Close(CloseRequest) returns (Empty);
   // HandleInbound gets an HTTP request phei received on
-  // /inbound/<driver>/..., e.g. a Teams Action.Execute or a webhook.
+  // /inbound/<channel>/..., e.g. a Teams Action.Execute or a webhook.
   rpc HandleInbound(InboundRequest) returns (InboundResponse);
+  // CompleteInbound is called when HandleInbound set defer_token: phei has
+  // applied the answers the request carried and reports how each went, so
+  // the driver can respond accordingly (e.g. a card saying "answered by bob
+  // via mail" instead of "thanks").
+  rpc CompleteInbound(InboundCompletion) returns (InboundResponse);
   // Answers streams answers the driver receives on its own connections
   // (Slack socket mode, a Signal daemon, IMAP IDLE).
   rpc Answers(Empty) returns (stream Answer);
@@ -37,6 +42,18 @@ message Info {
   Capabilities capabilities = 3;
   // A2UI component names the driver can render natively.
   repeated string components = 4;
+  // The channels this plugin serves, each a driver name routes can use.
+  // Empty means one channel named like the plugin, with the capabilities
+  // above. A plugin with channels serves only those.
+  repeated Channel channels = 5;
+}
+
+// Channel is one of several channels a plugin serves (e.g. "teams" and
+// "outlook" behind one bot).
+message Channel {
+  string name = 1;
+  Capabilities capabilities = 2;
+  repeated string components = 3;
 }
 
 message Capabilities {
@@ -89,6 +106,10 @@ message Delivery {
   // channel that cannot take the answer itself.
   string answer_url = 15;
   bool sensitive = 16;
+  // form: the JSON Schema of the answer, if the agent gave one.
+  bytes schema_json = 17;
+  // The channel (driver name) this delivery is for.
+  string channel = 18;
 }
 
 message DeliveryRef {
@@ -107,6 +128,8 @@ message CloseRequest {
   // Who answered and where, for an "answered by" note.
   string answered_by = 3;
   string answered_via = 4;
+  // The answer (or the default taken on timeout).
+  bytes value_json = 5;
 }
 
 message InboundRequest {
@@ -114,6 +137,8 @@ message InboundRequest {
   string path = 2;
   map<string, string> header = 3;
   bytes body = 4;
+  // The channel the request came in on (/inbound/<channel>/...).
+  string channel = 5;
 }
 
 message InboundResponse {
@@ -121,11 +146,37 @@ message InboundResponse {
   map<string, string> header = 2;
   bytes body = 3;
   repeated Answer answers = 4;
+  // Set to have phei apply the answers first and then call CompleteInbound
+  // with this token for the real response.
+  string defer_token = 5;
+}
+
+message InboundCompletion {
+  string token = 1;
+  repeated AnswerResult results = 2;
+}
+
+// AnswerResult is how phei took an answer.
+message AnswerResult {
+  string question_id = 1;
+  bool accepted = 2;
+  // Why not, if not accepted.
+  string error = 3;
+  // The question's status now, and who settled it (may be someone else).
+  string status = 4;
+  string answered_by = 5;
+  string answered_via = 6;
+  bytes value_json = 7;
 }
 
 message Answer {
   string question_id = 1;
-  // The responder's identity on this channel; phei maps it to a user.
+  // The responder's identity; phei maps it to a user by their address on
+  // identity_key.
   string identity = 2;
   bytes value_json = 3;
+  // The channel it was given on; defaults to the plugin's name.
+  string channel = 4;
+  // The address key identity is matched against; defaults to channel.
+  string identity_key = 5;
 }

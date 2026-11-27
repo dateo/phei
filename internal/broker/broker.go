@@ -4,6 +4,7 @@
 package broker
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -400,6 +401,7 @@ func (b *Broker) deliver(name string, d driver.Delivery) (string, bool) {
 }
 
 func (b *Broker) addressed(d driver.Delivery, name string) driver.Delivery {
+	d.Channel = name
 	if u := b.cfg.User(d.Session.Principal); u != nil {
 		d.Recipient = u.Addresses[name]
 	}
@@ -534,7 +536,7 @@ func (b *Broker) askDelivery(v QuestionView) driver.Delivery {
 		Event: driver.EventAsk, QuestionID: v.ID,
 		Session: driver.Session{ID: v.SessionID, Agent: v.Agent, Principal: v.Principal},
 		Text:    v.Prompt, Kind: v.Kind, Options: v.Options, Default: v.Default,
-		Surface: v.Surface, Urgency: v.Urgency, Sensitive: v.Sensitive,
+		Surface: v.Surface, Schema: v.Schema, Urgency: v.Urgency, Sensitive: v.Sensitive,
 	}
 	if b.link != nil {
 		d.AnswerURL = b.link(v.ID, v.Principal, v.Expires)
@@ -546,7 +548,7 @@ func (b *Broker) deliverAsk(q *question, name string, d driver.Delivery) {
 	if d.Sensitive {
 		if _, info, ok := b.drivers.Get(name); ok && !info.Capabilities.Secure {
 			// Only the link goes out on an insecure channel.
-			d.Text, d.Options, d.Default, d.Surface, d.Kind = "An agent needs your answer to a sensitive question.", nil, nil, nil, driver.KindText
+			d.Text, d.Options, d.Default, d.Surface, d.Schema, d.Kind = "An agent needs your answer to a sensitive question.", nil, nil, nil, nil, driver.KindText
 		}
 	}
 	ref, ok := b.deliver(name, d)
@@ -648,13 +650,17 @@ func (b *Broker) Answer(ctx context.Context, id, responder, via string, value js
 }
 
 // AnswerFromDriver takes an answer a driver received, after mapping the
-// responder's identity on that channel to a user.
+// responder's identity to a user by their address on the answer's identity
+// key. name is the channel (or plugin) it came through, the default for
+// both the answer's channel and its identity key.
 func (b *Broker) AnswerFromDriver(ctx context.Context, name string, a driver.Answer) (QuestionView, error) {
-	u := b.cfg.UserByAddress(name, a.Identity)
+	via := cmp.Or(a.Channel, name)
+	key := cmp.Or(a.IdentityKey, via)
+	u := b.cfg.UserByAddress(key, a.Identity)
 	if u == nil {
-		return QuestionView{}, fmt.Errorf("%w: %s identity %q is no known user", ErrForbidden, name, a.Identity)
+		return QuestionView{}, fmt.Errorf("%w: %s identity %q is no known user", ErrForbidden, key, a.Identity)
 	}
-	return b.Answer(ctx, a.QuestionID, u.ID, name, a.Value)
+	return b.Answer(ctx, a.QuestionID, u.ID, via, a.Value)
 }
 
 func (b *Broker) expire(id string) {
@@ -696,7 +702,7 @@ func (b *Broker) settle(q *question, status string, a *Answer) (QuestionView, er
 	b.publish(view.Principal, Event{Type: EvQuestionSettled, Question: &view})
 	c := driver.Close{Outcome: status}
 	if a != nil {
-		c.AnsweredBy, c.AnsweredVia = a.By, a.Via
+		c.AnsweredBy, c.AnsweredVia, c.Value = a.By, a.Via, a.Value
 		if a.Defaulted {
 			c.Outcome = driver.OutcomeExpired
 		}

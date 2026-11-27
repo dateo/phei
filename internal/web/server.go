@@ -294,7 +294,8 @@ func (s *Server) linkAnswer(w http.ResponseWriter, r *http.Request) {
 }
 
 // inbound hands a channel callback to its driver and applies the answers
-// the driver found in it.
+// the driver found in it. A driver that defers its response gets to see how
+// each answer went first.
 func (s *Server) inbound(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("driver")
 	drv, info, ok := s.host.Get(name)
@@ -315,15 +316,31 @@ func (s *Server) inbound(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawQuery != "" {
 		path += "?" + r.URL.RawQuery
 	}
-	resp, err := drv.HandleInbound(r.Context(), driver.InboundRequest{Method: r.Method, Path: path, Header: hdr, Body: body})
+	resp, err := drv.HandleInbound(r.Context(), driver.InboundRequest{Method: r.Method, Path: path, Header: hdr, Body: body, Channel: name})
 	if err != nil {
 		s.log.Warn("inbound failed", "driver", name, "err", err)
 		writeErr(w, http.StatusBadGateway, "driver error")
 		return
 	}
+	var results []driver.AnswerResult
 	for _, a := range resp.Answers {
-		if _, err := s.b.AnswerFromDriver(r.Context(), name, a); err != nil {
+		v, err := s.b.AnswerFromDriver(r.Context(), name, a)
+		res := driver.AnswerResult{QuestionID: a.QuestionID, Accepted: err == nil, Status: v.Status}
+		if err != nil {
+			res.Error = err.Error()
 			s.log.Info("inbound answer refused", "driver", name, "question", a.QuestionID, "err", err)
+		}
+		if v.Answer != nil {
+			res.AnsweredBy, res.AnsweredVia, res.Value = v.Answer.By, v.Answer.Via, v.Answer.Value
+		}
+		results = append(results, res)
+	}
+	if resp.DeferToken != "" {
+		resp, err = drv.CompleteInbound(r.Context(), resp.DeferToken, results)
+		if err != nil {
+			s.log.Warn("inbound completion failed", "driver", name, "err", err)
+			writeErr(w, http.StatusBadGateway, "driver error")
+			return
 		}
 	}
 	for k, v := range resp.Header {

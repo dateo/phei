@@ -3,6 +3,10 @@
 // go-plugin gRPC subprocesses. The directory is watched; a new or changed
 // binary is started, configured and swapped in, and the old generation is
 // stopped. Deliveries survive a reload because the broker keeps their refs.
+//
+// A plugin may serve several channels (one bot for Teams and Outlook); each
+// is a driver name of its own that routes refer to, with its own
+// capabilities, and all of them reload with the plugin.
 package plugins
 
 import (
@@ -12,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,8 +34,9 @@ import (
 // BinaryPrefix is the name prefix of a driver plugin binary.
 const BinaryPrefix = "phei-driver-"
 
-// AnswerSink takes answers drivers receive on their own connections.
-type AnswerSink func(ctx context.Context, driverName string, a driver.Answer)
+// AnswerSink takes answers drivers receive on their own connections;
+// pluginName is the plugin that received it.
+type AnswerSink func(ctx context.Context, pluginName string, a driver.Answer)
 
 // Host implements broker.Drivers.
 type Host struct {
@@ -38,13 +44,21 @@ type Host struct {
 	log  *slog.Logger
 	sink AnswerSink
 
-	mu      sync.RWMutex
-	entries map[string]*entry
+	mu sync.RWMutex
+	// channels maps every driver name routes can use to its plugin.
+	channels map[string]*channel
 }
 
-type entry struct {
+// channel is one driver name and the plugin behind it.
+type channel struct {
+	info driver.Info
+	p    *loaded
+}
+
+// loaded is one running generation of a plugin (or a built-in).
+type loaded struct {
+	name       string
 	drv        driver.Driver
-	info       driver.Info
 	generation uint64
 	path       string
 	modTime    time.Time
@@ -55,7 +69,7 @@ type entry struct {
 
 // New returns a host. Register built-ins, then Start it.
 func New(cfg *config.Config, log *slog.Logger, sink AnswerSink) *Host {
-	return &Host{cfg: cfg, log: log, sink: sink, entries: map[string]*entry{}}
+	return &Host{cfg: cfg, log: log, sink: sink, channels: map[string]*channel{}}
 }
 
 // Register adds a built-in driver.
@@ -71,47 +85,50 @@ func (h *Host) Register(ctx context.Context, d driver.Driver) error {
 	if err := d.Configure(ctx, conf); err != nil {
 		return fmt.Errorf("configure %s: %w", info.Name, err)
 	}
-	h.swap(info.Name, &entry{drv: d, info: info})
-	return nil
+	return h.swap(&loaded{name: info.Name, drv: d}, info)
 }
 
-// Get implements broker.Drivers.
+// Get implements broker.Drivers: the driver behind a channel name and that
+// channel's info.
 func (h *Host) Get(name string) (driver.Driver, driver.Info, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	e, ok := h.entries[name]
+	c, ok := h.channels[name]
 	if !ok {
 		return nil, driver.Info{}, false
 	}
-	if e.client != nil && e.client.Exited() {
+	if p := c.p; p.client != nil && p.client.Exited() {
 		// The plugin died: start the next generation, and let this
 		// delivery fail rather than wait for it.
-		if e.restarting.CompareAndSwap(false, true) {
-			h.log.Warn("plugin exited, restarting", "driver", name)
-			go h.restart(e.path)
+		if p.restarting.CompareAndSwap(false, true) {
+			h.log.Warn("plugin exited, restarting", "plugin", p.name)
+			go h.restart(p.path)
 		}
 		return nil, driver.Info{}, false
 	}
-	return e.drv, e.info, true
+	return c.p.drv, c.info, true
 }
 
 func (h *Host) restart(path string) {
 	h.mu.Lock()
-	if e, ok := h.entries[nameOf(path)]; ok {
-		e.modTime = time.Time{}
+	for _, c := range h.channels {
+		if c.p.path == path {
+			c.p.modTime = time.Time{}
+		}
 	}
 	h.mu.Unlock()
 	h.load(context.Background(), path)
 }
 
-// Infos lists the loaded drivers.
+// Infos lists the channels, sorted by name.
 func (h *Host) Infos() []driver.Info {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	var out []driver.Info
-	for _, e := range h.entries {
-		out = append(out, e.info)
+	for _, c := range h.channels {
+		out = append(out, c.info)
 	}
+	slices.SortFunc(out, func(a, b driver.Info) int { return strings.Compare(a.Name, b.Name) })
 	return out
 }
 
@@ -162,7 +179,7 @@ func (h *Host) watch(ctx context.Context, w *fsnotify.Watcher) {
 			}
 			pending[path] = time.AfterFunc(500*time.Millisecond, func() {
 				if _, err := os.Stat(path); err != nil {
-					h.unload(nameOf(path), path)
+					h.unload(path)
 					return
 				}
 				h.load(ctx, path)
@@ -176,6 +193,18 @@ func nameOf(path string) string {
 	return strings.TrimSuffix(name, filepath.Ext(name))
 }
 
+// current returns the running generation of the plugin at path, if any.
+func (h *Host) current(path string) *loaded {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, c := range h.channels {
+		if c.p.path == path {
+			return c.p
+		}
+	}
+	return nil
+}
+
 // load starts the binary at path and swaps it in, unless the running
 // generation is the same file.
 func (h *Host) load(ctx context.Context, path string) {
@@ -184,10 +213,8 @@ func (h *Host) load(ctx context.Context, path string) {
 		return
 	}
 	name := nameOf(path)
-	h.mu.RLock()
-	cur := h.entries[name]
-	h.mu.RUnlock()
-	if cur != nil && cur.path == path && !st.ModTime().After(cur.modTime) {
+	cur := h.current(path)
+	if cur != nil && !st.ModTime().After(cur.modTime) {
 		return
 	}
 
@@ -200,7 +227,7 @@ func (h *Host) load(ctx context.Context, path string) {
 	})
 	fail := func(err error) {
 		client.Kill()
-		h.log.Error("plugin not loaded", "driver", name, "path", path, "err", err)
+		h.log.Error("plugin not loaded", "plugin", name, "path", path, "err", err)
 	}
 	rpc, err := client.Client()
 	if err != nil {
@@ -219,7 +246,7 @@ func (h *Host) load(ctx context.Context, path string) {
 		return
 	}
 	if info.Name != name {
-		fail(fmt.Errorf("binary is named %q but the driver calls itself %q", name, info.Name))
+		fail(fmt.Errorf("binary is named %q but the plugin calls itself %q", name, info.Name))
 		return
 	}
 	conf, err := h.cfg.DriverConfig(name)
@@ -230,29 +257,57 @@ func (h *Host) load(ctx context.Context, path string) {
 		fail(fmt.Errorf("configure: %w", err))
 		return
 	}
-	h.swap(name, &entry{drv: drv, info: info, path: path, modTime: st.ModTime(), client: client})
-	h.log.Info("plugin loaded", "driver", name, "version", info.Version, "reload", cur != nil)
+	p := &loaded{name: name, drv: drv, path: path, modTime: st.ModTime(), client: client}
+	if err := h.swap(p, info); err != nil {
+		fail(err)
+		return
+	}
+	var names []string
+	for _, c := range info.ChannelInfos() {
+		names = append(names, c.Name)
+	}
+	h.log.Info("plugin loaded", "plugin", name, "version", info.Version, "channels", names, "reload", cur != nil)
 }
 
-// swap makes e the current generation of name, starts its answer stream and
-// stops the previous generation.
-func (h *Host) swap(name string, e *entry) {
-	actx, stop := context.WithCancel(context.Background())
-	e.stop = stop
+// swap makes p the current generation of its plugin for every channel it
+// serves, starts its answer stream and stops the previous generation.
+func (h *Host) swap(p *loaded, info driver.Info) error {
+	infos := info.ChannelInfos()
 	h.mu.Lock()
-	old := h.entries[name]
-	if old != nil {
-		e.generation = old.generation + 1
+	var old *loaded
+	for _, c := range h.channels {
+		if c.p.name == p.name {
+			old = c.p
+			break
+		}
 	}
-	h.entries[name] = e
+	for _, ci := range infos {
+		if c, ok := h.channels[ci.Name]; ok && c.p.name != p.name {
+			h.mu.Unlock()
+			return fmt.Errorf("channel %q is already served by %q", ci.Name, c.p.name)
+		}
+	}
+	if old != nil {
+		p.generation = old.generation + 1
+		for name, c := range h.channels {
+			if c.p == old {
+				delete(h.channels, name)
+			}
+		}
+	}
+	for _, ci := range infos {
+		h.channels[ci.Name] = &channel{info: ci, p: p}
+	}
+	actx, stop := context.WithCancel(context.Background())
+	p.stop = stop
 	h.mu.Unlock()
 
-	if ch, err := e.drv.Answers(actx); err != nil {
-		h.log.Warn("answer stream", "driver", name, "err", err)
+	if ch, err := p.drv.Answers(actx); err != nil {
+		h.log.Warn("answer stream", "plugin", p.name, "err", err)
 	} else if ch != nil {
 		go func() {
 			for a := range ch {
-				h.sink(actx, name, a)
+				h.sink(actx, p.name, a)
 			}
 		}()
 	}
@@ -262,33 +317,42 @@ func (h *Host) swap(name string, e *entry) {
 			old.client.Kill()
 		}
 	}
+	return nil
 }
 
-func (h *Host) unload(name, path string) {
+func (h *Host) unload(path string) {
 	h.mu.Lock()
-	e, ok := h.entries[name]
-	if !ok || e.path != path {
-		h.mu.Unlock()
+	var p *loaded
+	for name, c := range h.channels {
+		if c.p.path == path {
+			p = c.p
+			delete(h.channels, name)
+		}
+	}
+	h.mu.Unlock()
+	if p == nil {
 		return
 	}
-	delete(h.entries, name)
-	h.mu.Unlock()
-	e.stop()
-	if e.client != nil {
-		e.client.Kill()
+	p.stop()
+	if p.client != nil {
+		p.client.Kill()
 	}
-	h.log.Info("plugin unloaded", "driver", name)
+	h.log.Info("plugin unloaded", "plugin", p.name)
 }
 
 // Close stops every plugin.
 func (h *Host) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for name, e := range h.entries {
-		e.stop()
-		if e.client != nil {
-			e.client.Kill()
+	stopped := map[*loaded]bool{}
+	for name, c := range h.channels {
+		if !stopped[c.p] {
+			stopped[c.p] = true
+			c.p.stop()
+			if c.p.client != nil {
+				c.p.client.Kill()
+			}
 		}
-		delete(h.entries, name)
+		delete(h.channels, name)
 	}
 }

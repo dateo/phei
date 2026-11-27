@@ -51,6 +51,29 @@ type Info struct {
 	Capabilities Capabilities `json:"capabilities"`
 	// Components are the A2UI component names the driver renders natively.
 	Components []string `json:"components,omitempty"`
+	// Channels are the driver names this plugin serves, each with its own
+	// capabilities. Empty means one channel named Name.
+	Channels []Channel `json:"channels,omitempty"`
+}
+
+// Channel is one of several channels a plugin serves.
+type Channel struct {
+	Name         string       `json:"name"`
+	Capabilities Capabilities `json:"capabilities"`
+	Components   []string     `json:"components,omitempty"`
+}
+
+// ChannelInfos returns the channels of info as Infos of their own, the way
+// routes see them.
+func (info Info) ChannelInfos() []Info {
+	if len(info.Channels) == 0 {
+		return []Info{info}
+	}
+	out := make([]Info, 0, len(info.Channels))
+	for _, c := range info.Channels {
+		out = append(out, Info{Name: c.Name, Version: info.Version, Capabilities: c.Capabilities, Components: c.Components})
+	}
+	return out
 }
 
 // Session identifies the agent session a delivery belongs to.
@@ -84,6 +107,11 @@ type Delivery struct {
 	Surface    json.RawMessage `json:"surface,omitempty"`
 	AnswerURL  string          `json:"answerUrl,omitempty"`
 	Sensitive  bool            `json:"sensitive,omitempty"`
+	// Schema is the JSON Schema of a form answer, if the agent gave one.
+	Schema json.RawMessage `json:"schema,omitempty"`
+	// Channel is the driver name the delivery is for, which matters to a
+	// plugin serving several channels.
+	Channel string `json:"channel"`
 }
 
 // Close settles a delivery.
@@ -91,6 +119,8 @@ type Close struct {
 	Outcome     string `json:"outcome"`
 	AnsweredBy  string `json:"answeredBy,omitempty"`
 	AnsweredVia string `json:"answeredVia,omitempty"`
+	// Value is the answer, or the default taken on timeout.
+	Value json.RawMessage `json:"value,omitempty"`
 }
 
 // InboundRequest is an HTTP request phei received for the driver.
@@ -99,22 +129,44 @@ type InboundRequest struct {
 	Path   string            `json:"path"`
 	Header map[string]string `json:"header"`
 	Body   []byte            `json:"body"`
+	// Channel is the channel the request came in on.
+	Channel string `json:"channel"`
 }
 
 // InboundResponse is what phei writes back, plus any answers it carried.
+// With DeferToken set, phei applies the answers first and asks
+// CompleteInbound for the response to write.
 type InboundResponse struct {
-	Status  int               `json:"status"`
-	Header  map[string]string `json:"header"`
-	Body    []byte            `json:"body"`
-	Answers []Answer          `json:"answers"`
+	Status     int               `json:"status"`
+	Header     map[string]string `json:"header"`
+	Body       []byte            `json:"body"`
+	Answers    []Answer          `json:"answers"`
+	DeferToken string            `json:"deferToken,omitempty"`
 }
 
-// Answer is an answer a driver received. Identity is the responder on the
-// driver's channel; phei maps it to a user and rejects strangers.
+// AnswerResult is how phei took an answer.
+type AnswerResult struct {
+	QuestionID string `json:"questionId"`
+	Accepted   bool   `json:"accepted"`
+	Error      string `json:"error,omitempty"`
+	// Status is the question's status now; AnsweredBy and AnsweredVia say
+	// who settled it, which may be someone else on another channel.
+	Status      string          `json:"status,omitempty"`
+	AnsweredBy  string          `json:"answeredBy,omitempty"`
+	AnsweredVia string          `json:"answeredVia,omitempty"`
+	Value       json.RawMessage `json:"value,omitempty"`
+}
+
+// Answer is an answer a driver received. phei maps Identity to a user by
+// the users' addresses on IdentityKey (default: Channel) and rejects
+// strangers.
 type Answer struct {
 	QuestionID string          `json:"questionId"`
 	Identity   string          `json:"identity"`
 	Value      json.RawMessage `json:"value"`
+	// Channel is where it was given; empty means the plugin's name.
+	Channel     string `json:"channel,omitempty"`
+	IdentityKey string `json:"identityKey,omitempty"`
 }
 
 // Driver is a channel.
@@ -125,6 +177,8 @@ type Driver interface {
 	Update(ctx context.Context, ref string, d Delivery) error
 	Close(ctx context.Context, ref string, c Close) error
 	HandleInbound(ctx context.Context, req InboundRequest) (InboundResponse, error)
+	// CompleteInbound gives the response to a deferred HandleInbound.
+	CompleteInbound(ctx context.Context, token string, results []AnswerResult) (InboundResponse, error)
 	// Answers streams answers the driver receives on its own connections.
 	// A driver without any returns a nil channel.
 	Answers(ctx context.Context) (<-chan Answer, error)
@@ -139,4 +193,7 @@ func (Base) Close(context.Context, string, Close) error       { return nil }
 func (Base) Answers(context.Context) (<-chan Answer, error)   { return nil, nil }
 func (Base) HandleInbound(context.Context, InboundRequest) (InboundResponse, error) {
 	return InboundResponse{Status: 404}, nil
+}
+func (Base) CompleteInbound(context.Context, string, []AnswerResult) (InboundResponse, error) {
+	return InboundResponse{Status: 200}, nil
 }

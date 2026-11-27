@@ -19,13 +19,14 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Driver_Describe_FullMethodName      = "/phei.driver.v1.Driver/Describe"
-	Driver_Configure_FullMethodName     = "/phei.driver.v1.Driver/Configure"
-	Driver_Deliver_FullMethodName       = "/phei.driver.v1.Driver/Deliver"
-	Driver_Update_FullMethodName        = "/phei.driver.v1.Driver/Update"
-	Driver_Close_FullMethodName         = "/phei.driver.v1.Driver/Close"
-	Driver_HandleInbound_FullMethodName = "/phei.driver.v1.Driver/HandleInbound"
-	Driver_Answers_FullMethodName       = "/phei.driver.v1.Driver/Answers"
+	Driver_Describe_FullMethodName        = "/phei.driver.v1.Driver/Describe"
+	Driver_Configure_FullMethodName       = "/phei.driver.v1.Driver/Configure"
+	Driver_Deliver_FullMethodName         = "/phei.driver.v1.Driver/Deliver"
+	Driver_Update_FullMethodName          = "/phei.driver.v1.Driver/Update"
+	Driver_Close_FullMethodName           = "/phei.driver.v1.Driver/Close"
+	Driver_HandleInbound_FullMethodName   = "/phei.driver.v1.Driver/HandleInbound"
+	Driver_CompleteInbound_FullMethodName = "/phei.driver.v1.Driver/CompleteInbound"
+	Driver_Answers_FullMethodName         = "/phei.driver.v1.Driver/Answers"
 )
 
 // DriverClient is the client API for Driver service.
@@ -38,6 +39,7 @@ type DriverClient interface {
 	Update(ctx context.Context, in *UpdateRequest, opts ...grpc.CallOption) (*Empty, error)
 	Close(ctx context.Context, in *CloseRequest, opts ...grpc.CallOption) (*Empty, error)
 	HandleInbound(ctx context.Context, in *InboundRequest, opts ...grpc.CallOption) (*InboundResponse, error)
+	CompleteInbound(ctx context.Context, in *InboundCompletion, opts ...grpc.CallOption) (*InboundResponse, error)
 	Answers(ctx context.Context, in *Empty, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Answer], error)
 }
 
@@ -109,6 +111,16 @@ func (c *driverClient) HandleInbound(ctx context.Context, in *InboundRequest, op
 	return out, nil
 }
 
+func (c *driverClient) CompleteInbound(ctx context.Context, in *InboundCompletion, opts ...grpc.CallOption) (*InboundResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(InboundResponse)
+	err := c.cc.Invoke(ctx, Driver_CompleteInbound_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *driverClient) Answers(ctx context.Context, in *Empty, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Answer], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &Driver_ServiceDesc.Streams[0], Driver_Answers_FullMethodName, cOpts...)
@@ -138,6 +150,7 @@ type DriverServer interface {
 	Update(context.Context, *UpdateRequest) (*Empty, error)
 	Close(context.Context, *CloseRequest) (*Empty, error)
 	HandleInbound(context.Context, *InboundRequest) (*InboundResponse, error)
+	CompleteInbound(context.Context, *InboundCompletion) (*InboundResponse, error)
 	Answers(*Empty, grpc.ServerStreamingServer[Answer]) error
 	mustEmbedUnimplementedDriverServer()
 }
@@ -166,6 +179,9 @@ func (UnimplementedDriverServer) Close(context.Context, *CloseRequest) (*Empty, 
 }
 func (UnimplementedDriverServer) HandleInbound(context.Context, *InboundRequest) (*InboundResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method HandleInbound not implemented")
+}
+func (UnimplementedDriverServer) CompleteInbound(context.Context, *InboundCompletion) (*InboundResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CompleteInbound not implemented")
 }
 func (UnimplementedDriverServer) Answers(*Empty, grpc.ServerStreamingServer[Answer]) error {
 	return status.Errorf(codes.Unimplemented, "method Answers not implemented")
@@ -299,6 +315,24 @@ func _Driver_HandleInbound_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Driver_CompleteInbound_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InboundCompletion)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DriverServer).CompleteInbound(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Driver_CompleteInbound_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DriverServer).CompleteInbound(ctx, req.(*InboundCompletion))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Driver_Answers_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(Empty)
 	if err := stream.RecvMsg(m); err != nil {
@@ -340,6 +374,10 @@ var Driver_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "HandleInbound",
 			Handler:    _Driver_HandleInbound_Handler,
+		},
+		{
+			MethodName: "CompleteInbound",
+			Handler:    _Driver_CompleteInbound_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

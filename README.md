@@ -108,13 +108,25 @@ subprocess.
   answer link to an insecure channel.
 - **Every question carries a signed answer link** to the web inbox. It is the
   fallback for any channel that cannot take the answer itself.
+- **One plugin can serve several channels**, each with its own capabilities,
+  for example one bot behind both Teams and Outlook. Routes name the channels.
+- **A click learns how it went.** A plugin can defer its response to an inbound
+  request until phei has applied the answer. The clicked card then says "thanks"
+  or "already answered by bob via inbox".
 
-Planned drivers:
+Available:
+
+| Channel | Plugin | How |
+|---|---|---|
+| `teams` | `microsoft` | Adaptive Cards in the user's chat with the phei bot, answered with Universal Actions; progress updates the card in place |
+| `outlook` | `microsoft` | Actionable Messages through Microsoft Graph: the same card in Outlook, plus an HTML body with the answer link for other clients |
+
+Setup: [docs/microsoft.md](docs/microsoft.md).
+
+Planned:
 
 | Driver | How |
 |---|---|
-| `teams` | Bot Framework bot, Adaptive Cards with Universal Actions (`Action.Execute`); progress updates the card in place |
-| `outlook` | Mail with an Adaptive Card (Actionable Messages, through the same bot) plus an HTML body with the answer link for clients without cards |
 | `slack` | Socket Mode (no public endpoint), Block Kit, `chat.update` for progress |
 | `rocketchat` | REST plus realtime API |
 | `mail` | SMTP out, IMAP IDLE in; replies matched by a token in the address |
@@ -226,6 +238,7 @@ Early. Working:
 - the terminal inbox (`phei tui`) with A2UI surfaces
 - persistence in bbolt, including timeouts, escalations and runs across restarts
 - the plugin host with hot reload, and the echo example
+- Teams and Outlook (`phei-driver-microsoft`), tested against a simulated Microsoft so far
 
 Next:
 

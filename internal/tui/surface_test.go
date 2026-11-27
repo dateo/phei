@@ -168,7 +168,7 @@ func TestFormFromSchema(t *testing.T) {
 		},
 		"required": ["version"]
 	}`)}
-	if f := schemaFields(q.Schema); len(f) != 3 || f[0].Name != "version" || f[2].Name != "canary" || !f[0].Required {
+	if f := driver.SchemaFields(q.Schema); len(f) != 3 || f[0].Name != "version" || f[2].Name != "canary" || !f[0].Required {
 		t.Fatalf("schema fields out of order or wrong: %+v", f)
 	}
 	got := answerAfter(t, q, keys(typed("1.4.2"), tab, typed("3"), tab, space, tab, enter)...)
