@@ -13,6 +13,7 @@ import (
 
 	"gitlab.autonubil.net/czeumer/phei/internal/broker"
 	"gitlab.autonubil.net/czeumer/phei/internal/config"
+	"gitlab.autonubil.net/czeumer/phei/internal/settings"
 	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
@@ -311,5 +312,30 @@ func TestTokensPersist(t *testing.T) {
 	}
 	if _, ok := m.Lookup(gone); ok {
 		t.Fatal("revoked token came back")
+	}
+}
+
+func TestSettingsPersist(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "phei.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := settings.New(st)
+	if _, err := m.SetQuestionMode("alice", settings.ModeLocal); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	st, _ = Open(path)
+	defer st.Close()
+	m, err = settings.New(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Get("alice").QuestionMode; got != settings.ModeLocal {
+		t.Fatalf("alice: %s", got)
+	}
+	if got := m.Get("bob").QuestionMode; got != settings.ModeMirror {
+		t.Fatalf("default: %s", got)
 	}
 }

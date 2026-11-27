@@ -265,6 +265,25 @@ or, for a single local agent, use stdio:
 claude mcp add phei -- /path/to/phei serve --stdio -c /path/to/phei.yaml
 ```
 
+### How agents ask you
+
+Many agents have their own way to ask you, such as a prompt in their window.
+Your **question mode** decides how that and phei work together. It is yours,
+set once, and every agent session you start follows it, in any repository and
+with any MCP client. phei delivers it as part of the MCP server instructions,
+which clients put in the agent's system prompt.
+
+| Mode | Agents… | For |
+|---|---|---|
+| `mirror` (default) | ask in their own window **and** through phei (`ask_user` with `wait_seconds: 0`), take whichever answer comes first, and withdraw the other (`cancel_question`) | working at the machine, or away from it |
+| `phei` | ask only through phei | unattended or remote work |
+| `local` | ask only in their own window; phei gets their progress reports | working at the machine, phei for overview |
+
+Set it on the web inbox's *Settings* page, or with
+`phei settings question-mode mirror|phei|local` (it uses your token, like
+`phei tui`). `phei settings` shows the current value. A change applies to agent
+sessions started after it; running sessions keep the instructions they got.
+
 ## Development
 
 ```sh

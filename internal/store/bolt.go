@@ -10,6 +10,7 @@ import (
 	"go.etcd.io/bbolt"
 
 	"gitlab.autonubil.net/czeumer/phei/internal/broker"
+	"gitlab.autonubil.net/czeumer/phei/internal/settings"
 	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
 )
 
@@ -21,6 +22,7 @@ var (
 	bucketRuns      = []byte("runs")
 	bucketQuestions = []byte("questions")
 	bucketTokens    = []byte("tokens")
+	bucketSettings  = []byte("settings")
 	keyVersion      = []byte("version")
 )
 
@@ -33,8 +35,9 @@ type Bolt struct {
 }
 
 var (
-	_ broker.Store = (*Bolt)(nil)
-	_ tokens.Store = (*Bolt)(nil)
+	_ broker.Store   = (*Bolt)(nil)
+	_ tokens.Store   = (*Bolt)(nil)
+	_ settings.Store = (*Bolt)(nil)
 )
 
 // Open opens or creates the state file at path. It fails with ErrLocked if
@@ -48,7 +51,7 @@ func Open(path string) (*Bolt, error) {
 		return nil, err
 	}
 	err = db.Update(func(tx *bbolt.Tx) error {
-		for _, name := range [][]byte{bucketMeta, bucketRuns, bucketQuestions, bucketTokens} {
+		for _, name := range [][]byte{bucketMeta, bucketRuns, bucketQuestions, bucketTokens, bucketSettings} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}
@@ -144,6 +147,25 @@ func (s *Bolt) LoadTokens() (out []tokens.Token, err error) {
 				return fmt.Errorf("token %s: %w", k, err)
 			}
 			out = append(out, t)
+			return nil
+		})
+	})
+	return out, err
+}
+
+func (s *Bolt) PutSettings(user string, v settings.Settings) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return put(tx.Bucket(bucketSettings), user, v) })
+}
+
+func (s *Bolt) LoadSettings() (map[string]settings.Settings, error) {
+	out := map[string]settings.Settings{}
+	err := s.db.View(func(tx *bbolt.Tx) error {
+		return tx.Bucket(bucketSettings).ForEach(func(k, v []byte) error {
+			var st settings.Settings
+			if err := json.Unmarshal(v, &st); err != nil {
+				return fmt.Errorf("settings of %s: %w", k, err)
+			}
+			out[string(k)] = st
 			return nil
 		})
 	})

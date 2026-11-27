@@ -42,7 +42,7 @@ func server(t *testing.T) (*httptest.Server, *broker.Broker) {
 	if err := host.Register(context.Background(), drivers.Inbox{}); err != nil {
 		t.Fatal(err)
 	}
-	m := mcpserver.New(b, "test", "").MCP()
+	m := mcpserver.New(b, "test", "", nil).MCP()
 	ts := httptest.NewServer(ws.Handler(func(*http.Request) *mcp.Server { return m }))
 	t.Cleanup(ts.Close)
 	return ts, b
