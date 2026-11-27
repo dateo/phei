@@ -31,6 +31,7 @@ import (
 	"gitlab.autonubil.net/czeumer/phei/internal/store"
 	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
 	"gitlab.autonubil.net/czeumer/phei/internal/tui"
+	"gitlab.autonubil.net/czeumer/phei/internal/usage"
 	"gitlab.autonubil.net/czeumer/phei/internal/web"
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
@@ -43,7 +44,7 @@ var Version = "dev"
 // Main runs the phei command with os.Args and exits on failure.
 func Main() {
 	root := &cobra.Command{Use: "phei", Short: "Lets agents report progress to and ask questions of their humans", SilenceUsage: true}
-	root.AddCommand(serveCmd(), tuiCmd(), settingsCmd(), tokenCmd(), versionCmd())
+	root.AddCommand(serveCmd(), tuiCmd(), settingsCmd(), usageCmd(), tokenCmd(), versionCmd())
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}
@@ -52,22 +53,24 @@ func Main() {
 // clientFlags are how the commands that talk to a running phei (tui,
 // settings) find it and authenticate.
 type clientFlags struct {
-	url, tokenFile string
+	url, tokenFile, envFile string
 }
 
 func (f *clientFlags) add(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.url, "url", "http://127.0.0.1:7777", "the phei server")
 	cmd.Flags().StringVar(&f.tokenFile, "token-file", "", "file holding your access token")
+	cmd.Flags().StringVar(&f.envFile, "env-file", ".env", "the .env holding PHEI_TOKEN and PHEI_URL, as `phei token` writes it")
 }
 
-// resolve returns the server and token: --url, else $PHEI_URL or ./.env;
-// --token-file, else $PHEI_TOKEN or ./.env.
+// resolve returns the server and token: --url, else $PHEI_URL or the env
+// file; --token-file, else $PHEI_TOKEN or the env file.
 func (f *clientFlags) resolve(cmd *cobra.Command) (url, token string, err error) {
+	env := cmp.Or(f.envFile, ".env")
 	url = f.url
 	if !cmd.Flags().Changed("url") {
-		url = cmp.Or(os.Getenv(envURL), readEnv(".env", envURL), url)
+		url = cmp.Or(os.Getenv(envURL), readEnv(env, envURL), url)
 	}
-	token = cleanToken(cmp.Or(os.Getenv(envToken), readEnv(".env", envToken)))
+	token = cleanToken(cmp.Or(os.Getenv(envToken), readEnv(env, envToken)))
 	if f.tokenFile != "" {
 		b, err := os.ReadFile(f.tokenFile)
 		if err != nil {
@@ -295,8 +298,17 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
 	if err != nil {
 		return err
 	}
+	var usageStore usage.Store
+	if st != nil {
+		usageStore = st
+	}
+	use, err := usage.New(usageStore)
+	if err != nil {
+		return err
+	}
 	httpSrv := web.New(cfg, host, tok, log)
 	httpSrv.SetSettings(set)
+	httpSrv.SetUsage(use)
 	b = broker.New(cfg, host, httpSrv.Link, log)
 	httpSrv.SetBroker(b)
 
@@ -318,6 +330,7 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
 
 	// Each user's sessions get the instructions of their question mode.
 	mcpSrv := mcpserver.New(b, Version, user, func(u string) string { return set.Get(u).QuestionMode })
+	mcpSrv.SetUsage(use)
 	if st != nil {
 		// Agents keep their MCP sessions across phei restarts.
 		mcpSrv.OnReviveError(func(err error) { log.Warn("mcp session not revived", "err", err) })

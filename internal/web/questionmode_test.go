@@ -17,6 +17,7 @@ import (
 	"gitlab.autonubil.net/czeumer/phei/internal/mcpserver"
 	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
 	"gitlab.autonubil.net/czeumer/phei/internal/settings"
+	"gitlab.autonubil.net/czeumer/phei/internal/usage"
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
 
@@ -43,10 +44,13 @@ func startModes(t *testing.T) (*httptest.Server, *settings.Manager, *broker.Brok
 	t.Cleanup(host.Close)
 	ws := New(cfg, host, nil, log)
 	ws.SetSettings(set)
+	use, _ := usage.New(nil)
+	ws.SetUsage(use)
 	b = broker.New(cfg, host, ws.Link, log)
 	ws.SetBroker(b)
 	_ = host.Register(context.Background(), drivers.Inbox{})
 	m := mcpserver.New(b, "test", "", func(u string) string { return set.Get(u).QuestionMode })
+	m.SetUsage(use)
 	srv := httptest.NewServer(ws.Handler(m.HTTPFactory()))
 	t.Cleanup(srv.Close)
 	return srv, set, b

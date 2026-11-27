@@ -307,6 +307,44 @@ session (after a phei restart, say) and reports on that run. The API is
 `POST /api/messages` with `kind` (`stop`, `prompt`, `status`), `text`, and a
 `run_id` or a `session_id`.
 
+### Usage
+
+Agents report what they used: tokens (input, output, cache), cost, model, time,
+and the OS user and host they run as. phei sums it up per user, by machine
+(`user@host`), model, agent and day. See the web inbox's *Usage* page,
+`phei usage` (`--days 7`), or `GET /api/usage?days=30`.
+
+Reports are **totals of one agent session so far**. A later report of the same
+session and model replaces the earlier one, so reporting often never counts
+anything twice. There are two ways in:
+
+- **`report_usage`**, an MCP tool, for agents whose client tells them their
+  usage. Its description tells agents to report only numbers they are given.
+  An LLM agent usually does *not* know its own token counts, so for Claude
+  Code use the hook below.
+- **`phei usage hook`**, for Claude Code. As a `Stop` (after every turn) and
+  `SessionEnd` hook, it reads the session transcript the hook points to, sums
+  the token counts Claude Code recorded there per model, and reports them with
+  this machine's OS user, host name and project directory. It never fails the
+  hook; problems go to stderr. In `~/.claude/settings.json`:
+
+  ```json
+  {
+    "hooks": {
+      "Stop":       [{ "hooks": [{ "type": "command", "command": "phei usage hook --env-file ~/phei/.env" }] }],
+      "SessionEnd": [{ "hooks": [{ "type": "command", "command": "phei usage hook --env-file ~/phei/.env" }] }]
+    }
+  }
+  ```
+
+  `--env-file` points at the `.env` that `phei token` wrote. Setting
+  `PHEI_TOKEN` and `PHEI_URL` in Claude Code's `env` settings works too.
+  Claude Code's transcript has tokens but no prices, so the hook reports no
+  cost.
+
+Scripts can report with `phei usage report` or `POST /api/usage`. Each user
+sees only their own usage. Records are kept for 400 days.
+
 ### Restarts and outages
 
 phei can restart, or be unreachable for a while, without its clients

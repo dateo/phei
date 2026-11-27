@@ -17,6 +17,7 @@ import (
 
 	"gitlab.autonubil.net/czeumer/phei/internal/broker"
 	"gitlab.autonubil.net/czeumer/phei/internal/settings"
+	"gitlab.autonubil.net/czeumer/phei/internal/usage"
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
 
@@ -65,6 +66,8 @@ type Server struct {
 	// modeOf tells a user's question mode; nil means the default for all.
 	modeOf  func(user string) string
 	schemas *mcp.SchemaCache
+	// usage takes report_usage; nil leaves the tool out.
+	usage *usage.Manager
 
 	mu      sync.Mutex
 	servers map[string]*mcp.Server
@@ -76,6 +79,9 @@ type Server struct {
 	slot          string
 	onReviveError func(error)
 }
+
+// SetUsage enables report_usage. Call it before the first session.
+func (s *Server) SetUsage(m *usage.Manager) { s.usage = m }
 
 // OnReviveError reports sessions that could not be revived.
 func (s *Server) OnReviveError(f func(error)) { s.onReviveError = f }
@@ -155,6 +161,14 @@ func (s *Server) build(mode string) *mcp.Server {
 		Name:        "await_answer",
 		Description: "Wait up to wait_seconds for the answer to a question asked earlier, possibly by an earlier session.",
 	}, s.awaitAnswer)
+	if s.usage != nil {
+		mcp.AddTool(srv, &mcp.Tool{
+			Name: "report_usage",
+			Description: "Report your usage (tokens, cost, time) as your client tells it to you, with this machine's OS user " +
+				"and host name. Report totals so far, not increments: a later report of the same session and model replaces " +
+				"the earlier one. Report only numbers your client gives you; never estimate.",
+		}, s.reportUsage)
+	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "check_messages",
 		Description: "Fetch messages the human sent you through phei: stop, a new prompt, or a status request. " +
@@ -176,11 +190,17 @@ func sessionID(ss *mcp.ServerSession) string {
 }
 
 // session opens or touches the broker session behind an MCP request.
-func (s *Server) session(req *mcp.CallToolRequest) (string, error) {
-	principal := s.principal
+// principalOf is the user behind a request: the bearer token's over HTTP,
+// the configured one over stdio.
+func (s *Server) principalOf(req *mcp.CallToolRequest) string {
 	if req.Extra != nil && req.Extra.TokenInfo != nil {
-		principal = req.Extra.TokenInfo.UserID
+		return req.Extra.TokenInfo.UserID
 	}
+	return s.principal
+}
+
+func (s *Server) session(req *mcp.CallToolRequest) (string, error) {
+	principal := s.principalOf(req)
 	if principal == "" {
 		return "", fmt.Errorf("no user: connect with a bearer token")
 	}
@@ -227,6 +247,48 @@ func (s *Server) fromHuman(sid, runID string) []HumanMessage {
 		out = append(out, HumanMessage{Kind: m.Kind, Text: m.Text, RunID: m.RunID, Sent: m.Created})
 	}
 	return out
+}
+
+type UsageIn struct {
+	Model            string  `json:"model,omitempty" jsonschema:"the model these numbers are for"`
+	InputTokens      int64   `json:"input_tokens,omitempty"`
+	OutputTokens     int64   `json:"output_tokens,omitempty"`
+	CacheReadTokens  int64   `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int64   `json:"cache_write_tokens,omitempty"`
+	CostUSD          float64 `json:"cost_usd,omitempty"`
+	DurationSeconds  float64 `json:"duration_seconds,omitempty" jsonschema:"how long the session has run"`
+	RunID            string  `json:"run_id,omitempty" jsonschema:"your current run, if any"`
+	OSUser           string  `json:"os_user,omitempty" jsonschema:"the OS user you run as (e.g. from whoami)"`
+	Hostname         string  `json:"hostname,omitempty" jsonschema:"the machine you run on (e.g. from hostname)"`
+	Project          string  `json:"project,omitempty" jsonschema:"what you work on, e.g. the repository"`
+	ClientSession    string  `json:"client_session,omitempty" jsonschema:"your client's id for this session, if it has one; default: this MCP session"`
+}
+
+type UsageOut struct {
+	Recorded bool   `json:"recorded"`
+	Note     string `json:"note"`
+}
+
+func (s *Server) reportUsage(ctx context.Context, req *mcp.CallToolRequest, in UsageIn) (*mcp.CallToolResult, UsageOut, error) {
+	sid, err := s.session(req)
+	if err != nil {
+		return nil, UsageOut{}, err
+	}
+	sess, _ := s.b.OpenSession(sid, s.principalOf(req), "")
+	agent := ""
+	if sess != nil {
+		agent = sess.Agent
+	}
+	_, err = s.usage.Add(s.principalOf(req), sid, usage.Report{
+		ClientSession: in.ClientSession, Model: in.Model, InputTokens: in.InputTokens, OutputTokens: in.OutputTokens,
+		CacheReadTokens: in.CacheReadTokens, CacheWriteTokens: in.CacheWriteTokens, CostUSD: in.CostUSD,
+		DurationSeconds: in.DurationSeconds, RunID: in.RunID, OSUser: in.OSUser, Hostname: in.Hostname,
+		Agent: agent, Project: in.Project,
+	})
+	if err != nil {
+		return nil, UsageOut{}, err
+	}
+	return nil, UsageOut{Recorded: true, Note: "Recorded. Send totals again later; they replace these."}, nil
 }
 
 type CheckIn struct {
