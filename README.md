@@ -2,7 +2,7 @@
 
 **phei** lets AI agents keep their humans informed and ask them things, wherever
 those humans are: a web inbox, the terminal, Teams, Outlook, Slack, Rocket.Chat,
-mail, Signal, WhatsApp, or any channel a plugin adds.
+Matrix, mail, Signal, WhatsApp, or any channel a plugin adds.
 
 It is an [MCP](https://modelcontextprotocol.io) server written in Go. One phei
 serves many agent sessions for many users at once.
@@ -51,7 +51,7 @@ either answers with the agent's `default` or reports `expired`.
 ```
  claude-code ──┐                      ┌── inbox (web, TUI)
  cursor ───────┤  alice's token       ├── teams / outlook
- codex ────────┤ ───────────►  phei  ─┼── slack, rocket.chat
+ codex ────────┤ ───────────►  phei  ─┼── slack, rocket.chat, matrix
  a CI agent ───┘  bob's token         ├── mail
                                       └── signal, whatsapp, plugins …
 ```
@@ -153,13 +153,14 @@ Available:
 |---|---|---|
 | `teams` | `microsoft` | Adaptive Cards in the user's chat with the phei bot, answered with Universal Actions; progress updates the card in place |
 | `outlook` | `microsoft` | Actionable Messages through Microsoft Graph: the same card in Outlook, plus an HTML body with the answer link for other clients |
+| `matrix` | `matrix` | DMs from a bot account, edited in place, optionally end-to-end encrypted; people answer by reacting (👍/👎, an option's number) or replying in the question's thread |
 | `rocketchat` | `rocketchat` | DMs from a bot user, edited in place; people answer by replying (yes/no, an option's number, text, `field: value` lines), which phei reads against the question |
 | `slack` | `slack` | DMs from the phei app over Socket Mode: buttons, a select menu, or a form in a modal; replies in the thread work too; edited in place |
 | `mail` | `mail` | SMTP out; people answer by replying (or with one-click `mailto:` buttons), read over IMAP IDLE and matched to the question by a tag signed for the recipient |
 | `signal` | `signal` | Messages from phei's own number through the `signal-cli` daemon, edited in place within Signal's limits; people answer by replying (quoting the question when several are open) or with 👍 / 👎 |
 | `whatsapp` | `whatsapp` | Messages from phei's business number through the WhatsApp Cloud API: reply buttons or a list for choices, replies for the rest; outside WhatsApp's 24-hour window an approved template goes first and the question follows when the person writes back |
 
-Setup: [docs/microsoft.md](docs/microsoft.md), [docs/rocketchat.md](docs/rocketchat.md), [docs/slack.md](docs/slack.md), [docs/mail.md](docs/mail.md), [docs/signal.md](docs/signal.md), [docs/whatsapp.md](docs/whatsapp.md).
+Setup: [docs/matrix.md](docs/matrix.md), [docs/microsoft.md](docs/microsoft.md), [docs/rocketchat.md](docs/rocketchat.md), [docs/slack.md](docs/slack.md), [docs/mail.md](docs/mail.md), [docs/signal.md](docs/signal.md), [docs/whatsapp.md](docs/whatsapp.md).
 
 Channels without buttons hand phei what the person typed, and phei reads it
 against the question (`driver.ParseTextAnswer`), so every such driver answers
@@ -229,6 +230,13 @@ A driver that takes callbacks **must verify them** (Teams' bearer JWT, Slack's
 signing secret, …). phei trusts the identity a driver reports, and then only if
 it matches a configured address.
 
+A driver can also pass on messages from people **to their agents** (see
+[Talking back to agents](#talking-back-to-agents)): an `Answer` with `Command`
+(`stop`, `prompt` with `Text`, or `status`) and the `RunID` it is for, instead
+of a `QuestionID`. phei maps the sender like for an answer, accepts it only from
+the run's owner and only while the run is active, and reports how it went
+through `CompleteInbound`, with an `Error` meant for the person to read.
+
 ## Quick start
 
 ```sh
@@ -260,10 +268,120 @@ or, for a single local agent, use stdio:
 claude mcp add phei -- /path/to/phei serve --stdio -c /path/to/phei.yaml
 ```
 
+### How agents ask you
+
+Many agents have their own way to ask you, such as a prompt in their window.
+Your **question mode** decides how that and phei work together. It is yours,
+set once, and every agent session you start follows it, in any repository and
+with any MCP client. phei delivers it as part of the MCP server instructions,
+which clients put in the agent's system prompt.
+
+| Mode | Agents… | For |
+|---|---|---|
+| `mirror` (default) | ask in their own window **and** through phei (`ask_user` with `wait_seconds: 0`), take whichever answer comes first, and withdraw the other (`cancel_question`) | working at the machine, or away from it |
+| `phei` | ask only through phei | unattended or remote work |
+| `local` | ask only in their own window; phei gets their progress reports | working at the machine, phei for overview |
+
+Set it on the web inbox's *Settings* page, or with
+`phei settings question-mode mirror|phei|local` (it uses your token, like
+`phei tui`). `phei settings` shows the current value. A change applies to agent
+sessions started after it; running sessions keep the instructions they got.
+
+### Talking back to agents
+
+From the web inbox you can reach a running agent: on its run, or on a
+connected agent session, press **Status?**, **Stop** or **Prompt…**. On Matrix
+you do it on the run's message: reply in its thread to prompt, react ⏹ to stop
+or 🔄 for the status ([docs/matrix.md](docs/matrix.md#talking-to-agents)).
+
+| Message | The agent… |
+|---|---|
+| Stop | stops as soon as it is safe, ends its run as cancelled, says where it left off, and waits |
+| Prompt | takes your text as a new instruction, as if you had typed it to it |
+| Status? | reports where it is with `notify_progress` on its run, which you see on the run card and in your channels |
+
+MCP has no way to push into an agent's conversation. Your message therefore
+reaches the agent **with its next phei tool call**: in the `from_human` field
+of any phei tool result, or through `check_messages`, which the instructions
+tell agents to call between steps of long work. A message also ends a pending
+`await_answer` early, so a stop is not held up by an open question. The inbox
+shows whether a message was delivered or is still waiting for the agent to
+check in. A message for a run also reaches the agent if it comes back in a new
+session (after a phei restart, say) and reports on that run. The API is
+`POST /api/messages` with `kind` (`stop`, `prompt`, `status`), `text`, and a
+`run_id` or a `session_id`.
+
+### Usage
+
+Agents report what they used: tokens (input, output, cache), cost, model, time,
+and the OS user and host they run as. phei sums it up per user, by machine
+(`user@host`), model, agent and day. See the web inbox's *Usage* page,
+`phei usage` (`--days 7`), or `GET /api/usage?days=30`.
+
+Reports are **totals of one agent session so far**. A later report of the same
+session and model replaces the earlier one, so reporting often never counts
+anything twice. There are two ways in:
+
+- **`report_usage`**, an MCP tool, for agents whose client tells them their
+  usage. Its description tells agents to report only numbers they are given.
+  An LLM agent usually does *not* know its own token counts, so for Claude
+  Code use the hook below.
+- **`phei usage hook`**, for Claude Code. As a `Stop` (after every turn) and
+  `SessionEnd` hook, it reads the session transcript the hook points to, sums
+  the token counts Claude Code recorded there per model, and reports them with
+  this machine's OS user, host name and project directory. It never fails the
+  hook; problems go to stderr. In `~/.claude/settings.json`:
+
+  ```json
+  {
+    "hooks": {
+      "Stop":       [{ "hooks": [{ "type": "command", "command": "phei usage hook --env-file ~/phei/.env" }] }],
+      "SessionEnd": [{ "hooks": [{ "type": "command", "command": "phei usage hook --env-file ~/phei/.env" }] }]
+    }
+  }
+  ```
+
+  `--env-file` points at the `.env` that `phei token` wrote. Setting
+  `PHEI_TOKEN` and `PHEI_URL` in Claude Code's `env` settings works too.
+  Claude Code's transcript has tokens but no prices, so the hook reports no
+  cost.
+
+Scripts can report with `phei usage report` or `POST /api/usage`. Each user
+sees only their own usage. Records are kept for 400 days.
+
+### Restarts and outages
+
+phei can restart, or be unreachable for a while, without its clients
+noticing much:
+
+- **Agents keep their MCP session.** The MCP Go SDK forgets sessions on
+  restart, and an agent would then get `404` and have to start over, which not
+  every client does well. With a `state_file`, phei records how each session
+  was initialized. When a request comes in for a session it no longer knows,
+  phei initializes that session again under the same id and then serves the
+  request. Runs and questions survive restarts anyway, so the agent carries on
+  where it was. A session the client ended (`DELETE`) stays ended. A session
+  can be revived only by its own user's token, and records are forgotten
+  after 30 days.
+- **`phei tui`** starts even while phei is down, shows *reconnecting*, and
+  reconnects on its own, retrying after one second at first and then less
+  often, up to every 30 seconds. Once connected again, it catches up on what
+  it missed.
+- **The web inbox** shows a banner while phei is unreachable, retries on its
+  own, and refreshes once its live connection is back. It asks you to log in
+  only when phei says the login no longer counts. That happens after a restart
+  only if no fixed `secret` is configured.
+- **The channel plugins** reconnect to Slack, Rocket.Chat, Matrix and the Bot
+  Framework by themselves, and phei restarts a plugin that died.
+
+Stdio sessions end with the process that serves them. The MCP client starts
+a new one.
+
 ## Development
 
 ```sh
 go test -race ./...
+eval "$(hack/matrix-synapse.sh)" && go test -race -tags goolm ./drivers/matrix/   # Matrix against a real Synapse
 go run ./hack/protogen   # regenerate pkg/driverpb after changing the proto (no protoc needed)
 ```
 
@@ -279,6 +397,7 @@ Early. Working:
 - OIDC login for the web inbox, and tokens users make and revoke themselves
 - the plugin host with hot reload, and the echo example
 - Teams and Outlook (`phei-driver-microsoft`), tested against a simulated Microsoft so far
+- Matrix (`phei-driver-matrix`), with optional end-to-end encryption, tested against a real Synapse
 - Rocket.Chat (`phei-driver-rocketchat`), tested against a simulated Rocket.Chat so far
 - Slack (`phei-driver-slack`), tested against a simulated Slack so far
 - mail (`phei-driver-mail`), tested against local SMTP and IMAP servers so far

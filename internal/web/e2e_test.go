@@ -60,7 +60,7 @@ func start(t *testing.T) (*httptest.Server, *Server) {
 	if err := host.Register(context.Background(), drivers.Inbox{}); err != nil {
 		t.Fatal(err)
 	}
-	m := mcpserver.New(b, "test", "").MCP()
+	m := mcpserver.New(b, "test", "", nil).MCP()
 	ts := httptest.NewServer(ws.Handler(func(*http.Request) *mcp.Server { return m }))
 	t.Cleanup(ts.Close)
 	cfg.PublicURL = ts.URL
