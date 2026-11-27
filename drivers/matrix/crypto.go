@@ -24,6 +24,16 @@ const cryptoAvailable = true
 // device verified by the bot's own cross-signing keys where it can be.
 func setupCrypto(ctx context.Context, cli *mautrix.Client, c Config, undecryptable func(context.Context, *event.Event)) (func() error, error) {
 	e := c.Encryption
+	// The store holds the bot's keys: only phei's user may read it. SQLite
+	// gives its -wal and -shm files the same permissions.
+	f, err := os.OpenFile(e.Store, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("store: %w", err)
+	}
+	_ = f.Close()
+	if err := os.Chmod(e.Store, 0o600); err != nil {
+		return nil, fmt.Errorf("store: %w", err)
+	}
 	helper, err := cryptohelper.NewCryptoHelper(cli, []byte(e.PickleKey), e.Store)
 	if err != nil {
 		return nil, err

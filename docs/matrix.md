@@ -28,6 +28,26 @@ The bot also joins direct chats people start with it, so a DM opened from either
 Text from agents can't mention anyone: every message carries empty `m.mentions`, and `@room` is
 defused.
 
+## Talking to agents
+
+Each run's message is also where you reach the agent behind it, as with the buttons in
+phei's web inbox:
+
+| On the run's message | The agent… |
+|---|---|
+| reply in its thread | takes your text as a new instruction (a prompt) |
+| react ⏹ (offered by the bot), or reply `!stop` | stops as soon as it is safe and ends its run as cancelled |
+| react 🔄 (offered by the bot), or reply `!status` | reports where it is; the run's message updates |
+
+A prompt phei passes on gets a ✅. For ⏹ and 🔄 the bot confirms in the thread. Only the person
+the agent works for can do this, and only while the run is active. Otherwise the bot says why
+in the thread. Once the run ends, the bot withdraws ⏹ and 🔄. Other reactions on a run's
+message are just reactions.
+
+MCP can't push into an agent's conversation, so the agent gets your message **with its next
+phei call**, between steps of its work. Run messages carry their run's id (`phei r_…`), so this
+also works after the plugin restarts.
+
 ## Setup
 
 0. **Find the homeserver.** Users often only know the Element address, e.g.
