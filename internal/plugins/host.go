@@ -86,6 +86,9 @@ func (h *Host) Register(ctx context.Context, d driver.Driver) error {
 	if err := d.Configure(ctx, conf); err != nil {
 		return fmt.Errorf("configure %s: %w", info.Name, err)
 	}
+	if info, err = describeConfigured(ctx, d, info.Name); err != nil {
+		return err
+	}
 	return h.swap(&loaded{name: info.Name, drv: d}, info)
 }
 
@@ -254,6 +257,9 @@ func (h *Host) load(ctx context.Context, path string) {
 	if err == nil {
 		err = drv.Configure(ctx, conf)
 	}
+	if err == nil {
+		info, err = describeConfigured(ctx, drv, name)
+	}
 	if err != nil {
 		fail(fmt.Errorf("configure: %w", err))
 		return
@@ -364,4 +370,17 @@ func (h *Host) Close() {
 		}
 		delete(h.channels, name)
 	}
+}
+
+// describeConfigured asks a configured driver again: what it can do may
+// depend on its config (Matrix is secure only with encryption on).
+func describeConfigured(ctx context.Context, d driver.Driver, name string) (driver.Info, error) {
+	info, err := d.Describe(ctx)
+	if err != nil {
+		return driver.Info{}, err
+	}
+	if info.Name != name {
+		return driver.Info{}, fmt.Errorf("the plugin calls itself %q after configuring, not %q", info.Name, name)
+	}
+	return info, nil
 }

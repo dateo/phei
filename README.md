@@ -2,7 +2,7 @@
 
 **phei** lets AI agents keep their humans informed and ask them things, wherever
 those humans are: a web inbox, the terminal, Teams, Outlook, Slack, Rocket.Chat,
-mail, Signal, WhatsApp, or any channel a plugin adds.
+Matrix, mail, Signal, WhatsApp, or any channel a plugin adds.
 
 It is an [MCP](https://modelcontextprotocol.io) server written in Go. One phei
 serves many agent sessions for many users at once.
@@ -51,7 +51,7 @@ either answers with the agent's `default` or reports `expired`.
 ```
  claude-code ──┐                      ┌── inbox (web, TUI)
  cursor ───────┤  alice's token       ├── teams / outlook
- codex ────────┤ ───────────►  phei  ─┼── slack, rocket.chat
+ codex ────────┤ ───────────►  phei  ─┼── slack, rocket.chat, matrix
  a CI agent ───┘  bob's token         ├── mail
                                       └── signal, whatsapp, plugins …
 ```
@@ -153,10 +153,11 @@ Available:
 |---|---|---|
 | `teams` | `microsoft` | Adaptive Cards in the user's chat with the phei bot, answered with Universal Actions; progress updates the card in place |
 | `outlook` | `microsoft` | Actionable Messages through Microsoft Graph: the same card in Outlook, plus an HTML body with the answer link for other clients |
+| `matrix` | `matrix` | DMs from a bot account, edited in place, optionally end-to-end encrypted; people answer by reacting (👍/👎, an option's number) or replying in the question's thread |
 | `rocketchat` | `rocketchat` | DMs from a bot user, edited in place; people answer by replying (yes/no, an option's number, text, `field: value` lines), which phei reads against the question |
 | `slack` | `slack` | DMs from the phei app over Socket Mode: buttons, a select menu, or a form in a modal; replies in the thread work too; edited in place |
 
-Setup: [docs/microsoft.md](docs/microsoft.md), [docs/rocketchat.md](docs/rocketchat.md), [docs/slack.md](docs/slack.md).
+Setup: [docs/matrix.md](docs/matrix.md), [docs/microsoft.md](docs/microsoft.md), [docs/rocketchat.md](docs/rocketchat.md), [docs/slack.md](docs/slack.md).
 
 Channels without buttons hand phei what the person typed, and phei reads it
 against the question (`driver.ParseTextAnswer`), so every such driver answers
@@ -366,7 +367,7 @@ noticing much:
   own, and refreshes once its live connection is back. It asks you to log in
   only when phei says the login no longer counts. That happens after a restart
   only if no fixed `secret` is configured.
-- **The channel plugins** reconnect to Slack, Rocket.Chat and the Bot
+- **The channel plugins** reconnect to Slack, Rocket.Chat, Matrix and the Bot
   Framework by themselves, and phei restarts a plugin that died.
 
 Stdio sessions end with the process that serves them. The MCP client starts
@@ -376,6 +377,7 @@ a new one.
 
 ```sh
 go test -race ./...
+eval "$(hack/matrix-synapse.sh)" && go test -race -tags goolm ./drivers/matrix/   # Matrix against a real Synapse
 go run ./hack/protogen   # regenerate pkg/driverpb after changing the proto (no protoc needed)
 ```
 
@@ -391,6 +393,7 @@ Early. Working:
 - OIDC login for the web inbox, and tokens users make and revoke themselves
 - the plugin host with hot reload, and the echo example
 - Teams and Outlook (`phei-driver-microsoft`), tested against a simulated Microsoft so far
+- Matrix (`phei-driver-matrix`), with optional end-to-end encryption, tested against a real Synapse
 - Rocket.Chat (`phei-driver-rocketchat`), tested against a simulated Rocket.Chat so far
 - Slack (`phei-driver-slack`), tested against a simulated Slack so far
 
