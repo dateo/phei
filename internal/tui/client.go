@@ -99,18 +99,30 @@ func (c *Client) Answer(ctx context.Context, id string, value json.RawMessage) (
 }
 
 // Events calls onEvent for every event of the user until ctx ends,
-// reconnecting after errors. onState reports whether the stream is up.
+// reconnecting after errors, e.g. while the server restarts: after a
+// second at first, then less often, up to every 30 seconds. onState
+// reports whether the stream is up.
 func (c *Client) Events(ctx context.Context, onEvent func(broker.Event), onState func(error)) {
+	const first, most = time.Second, 30 * time.Second
+	wait := first
 	for ctx.Err() == nil {
-		err := c.stream(ctx, onEvent, onState)
+		up := false
+		err := c.stream(ctx, onEvent, func(err error) {
+			up = up || err == nil
+			onState(err)
+		})
 		if ctx.Err() != nil {
 			return
 		}
 		onState(err)
+		if up {
+			wait = first
+		}
 		select {
 		case <-ctx.Done():
-		case <-time.After(3 * time.Second):
+		case <-time.After(wait):
 		}
+		wait = min(wait*2, most)
 	}
 }
 

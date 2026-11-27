@@ -318,6 +318,14 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
 
 	// Each user's sessions get the instructions of their question mode.
 	mcpSrv := mcpserver.New(b, Version, user, func(u string) string { return set.Get(u).QuestionMode })
+	if st != nil {
+		// Agents keep their MCP sessions across phei restarts.
+		mcpSrv.OnReviveError(func(err error) { log.Warn("mcp session not revived", "err", err) })
+		httpSrv.SetMCPWrap(func(h http.Handler) http.Handler { return mcpSrv.Revive(h, st) })
+		if n, err := st.PruneSessions(time.Now().Add(-30 * 24 * time.Hour)); err == nil && n > 0 {
+			log.Info("forgot old mcp sessions", "count", n)
+		}
+	}
 	srv := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           httpSrv.Handler(mcpSrv.HTTPFactory()),
