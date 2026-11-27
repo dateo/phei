@@ -14,8 +14,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/dateo/phei/pkg/driver"
-	"github.com/dateo/phei/pkg/sdk"
+	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"gitlab.autonubil.net/czeumer/phei/pkg/sdk"
 )
 
 type echo struct {

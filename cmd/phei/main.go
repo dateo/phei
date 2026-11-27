@@ -20,13 +20,13 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
-	"github.com/dateo/phei/internal/broker"
-	"github.com/dateo/phei/internal/config"
-	"github.com/dateo/phei/internal/drivers"
-	"github.com/dateo/phei/internal/mcpserver"
-	"github.com/dateo/phei/internal/plugins"
-	"github.com/dateo/phei/internal/web"
-	"github.com/dateo/phei/pkg/driver"
+	"gitlab.autonubil.net/czeumer/phei/internal/broker"
+	"gitlab.autonubil.net/czeumer/phei/internal/config"
+	"gitlab.autonubil.net/czeumer/phei/internal/drivers"
+	"gitlab.autonubil.net/czeumer/phei/internal/mcpserver"
+	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
+	"gitlab.autonubil.net/czeumer/phei/internal/web"
+	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
 
 var version = "dev"

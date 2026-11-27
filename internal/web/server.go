@@ -26,10 +26,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/dateo/phei/internal/broker"
-	"github.com/dateo/phei/internal/config"
-	"github.com/dateo/phei/internal/plugins"
-	"github.com/dateo/phei/pkg/driver"
+	"gitlab.autonubil.net/czeumer/phei/internal/broker"
+	"gitlab.autonubil.net/czeumer/phei/internal/config"
+	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
+	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
 
 //go:embed static

@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dateo/phei/internal/config"
-	"github.com/dateo/phei/pkg/driver"
+	"gitlab.autonubil.net/czeumer/phei/internal/config"
+	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
 
 // Drivers resolves a driver by name. The plugin host implements it; a

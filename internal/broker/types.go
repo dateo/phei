@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/dateo/phei/pkg/driver"
+	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
 
 var (

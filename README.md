@@ -126,8 +126,8 @@ package main
 import (
 	"context"
 
-	"github.com/dateo/phei/pkg/driver"
-	"github.com/dateo/phei/pkg/sdk"
+	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"gitlab.autonubil.net/czeumer/phei/pkg/sdk"
 )
 
 type myDriver struct{ driver.Base }

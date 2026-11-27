@@ -11,8 +11,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/dateo/phei/internal/broker"
-	"github.com/dateo/phei/pkg/driver"
+	"gitlab.autonubil.net/czeumer/phei/internal/broker"
+	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
 
 const instructions = `phei reaches the human you work for, wherever they are (web inbox, terminal, chat, mail).

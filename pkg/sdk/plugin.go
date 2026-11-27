@@ -15,8 +15,8 @@ import (
 	"github.com/hashicorp/go-plugin"
 	"google.golang.org/grpc"
 
-	"github.com/dateo/phei/pkg/driver"
-	pb "github.com/dateo/phei/pkg/driverpb"
+	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	pb "gitlab.autonubil.net/czeumer/phei/pkg/driverpb"
 )
 
 // HandshakeConfig keeps phei from running anything that is not a phei

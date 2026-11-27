@@ -5,7 +5,7 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/dateo/phei/pkg/driver"
+	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
 
 // Inbox is the web inbox and the TUI. Both read the broker directly, so

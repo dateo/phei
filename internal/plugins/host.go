@@ -21,9 +21,9 @@ import (
 	"github.com/hashicorp/go-hclog"
 	"github.com/hashicorp/go-plugin"
 
-	"github.com/dateo/phei/internal/config"
-	"github.com/dateo/phei/pkg/driver"
-	"github.com/dateo/phei/pkg/sdk"
+	"gitlab.autonubil.net/czeumer/phei/internal/config"
+	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"gitlab.autonubil.net/czeumer/phei/pkg/sdk"
 )
 
 // BinaryPrefix is the name prefix of a driver plugin binary.
