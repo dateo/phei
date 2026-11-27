@@ -66,6 +66,10 @@ drivers:
     prefix: "[phei] "
   # Teams and Outlook, see docs/microsoft.md. Users need
   # addresses.teams (Entra object id) and addresses.outlook (mailbox).
+  # Slack, see docs/slack.md. Users need addresses.slack (their member id).
+  # slack:
+  #   bot_token_env: PHEI_SLACK_BOT_TOKEN
+  #   app_token_env: PHEI_SLACK_APP_TOKEN
   # Rocket.Chat, see docs/rocketchat.md. Users need addresses.rocketchat
   # (their username).
   # rocketchat:
