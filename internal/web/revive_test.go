@@ -80,6 +80,18 @@ func TestAgentsKeepTheirSessionAcrossARestart(t *testing.T) {
 	agent := connect(t, srv.URL, "tok-alice", "claude-code")
 	sid := agent.ID()
 	run := call(t, agent, "notify_start", map[string]any{"title": "long job"})
+	// A real phei flushes its state on shutdown; here, wait for the writer.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		runs, _, _ := st.Load()
+		if len(runs) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the run never reached the state file")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 
 	serve(instance(t, st, true)) // phei restarts
 

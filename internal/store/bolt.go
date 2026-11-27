@@ -13,6 +13,7 @@ import (
 	"gitlab.autonubil.net/czeumer/phei/internal/mcpserver"
 	"gitlab.autonubil.net/czeumer/phei/internal/settings"
 	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
+	"gitlab.autonubil.net/czeumer/phei/internal/usage"
 )
 
 // schemaVersion is bumped when records change incompatibly.
@@ -25,6 +26,7 @@ var (
 	bucketTokens    = []byte("tokens")
 	bucketSettings  = []byte("settings")
 	bucketSessions  = []byte("mcp_sessions")
+	bucketUsage     = []byte("usage")
 	keyVersion      = []byte("version")
 )
 
@@ -41,6 +43,7 @@ var (
 	_ tokens.Store           = (*Bolt)(nil)
 	_ settings.Store         = (*Bolt)(nil)
 	_ mcpserver.SessionStore = (*Bolt)(nil)
+	_ usage.Store            = (*Bolt)(nil)
 )
 
 // Open opens or creates the state file at path. It fails with ErrLocked if
@@ -54,7 +57,7 @@ func Open(path string) (*Bolt, error) {
 		return nil, err
 	}
 	err = db.Update(func(tx *bbolt.Tx) error {
-		for _, name := range [][]byte{bucketMeta, bucketRuns, bucketQuestions, bucketTokens, bucketSettings, bucketSessions} {
+		for _, name := range [][]byte{bucketMeta, bucketRuns, bucketQuestions, bucketTokens, bucketSettings, bucketSessions, bucketUsage} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}
@@ -217,6 +220,28 @@ func (s *Bolt) PruneSessions(t time.Time) (int, error) {
 		return nil
 	})
 	return n, err
+}
+
+func (s *Bolt) PutUsage(r usage.Record) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return put(tx.Bucket(bucketUsage), r.Key, r) })
+}
+
+func (s *Bolt) DeleteUsage(key string) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return tx.Bucket(bucketUsage).Delete([]byte(key)) })
+}
+
+func (s *Bolt) LoadUsage() (out []usage.Record, err error) {
+	err = s.db.View(func(tx *bbolt.Tx) error {
+		return tx.Bucket(bucketUsage).ForEach(func(k, v []byte) error {
+			var r usage.Record
+			if err := json.Unmarshal(v, &r); err != nil {
+				return fmt.Errorf("usage %q: %w", k, err)
+			}
+			out = append(out, r)
+			return nil
+		})
+	})
+	return out, err
 }
 
 func (s *Bolt) Close() error { return s.db.Close() }

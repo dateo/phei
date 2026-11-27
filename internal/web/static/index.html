@@ -33,7 +33,7 @@
 </head>
 <body>
 <main>
-  <header><nav><h1>phei</h1><a href="#" id="nav-inbox" hidden>Inbox</a><a href="#settings" id="nav-tokens" hidden>Settings</a></nav><span class="meta" id="who"></span></header>
+  <header><nav><h1>phei</h1><a href="#" id="nav-inbox" hidden>Inbox</a><a href="#usage" id="nav-usage" hidden>Usage</a><a href="#settings" id="nav-tokens" hidden>Settings</a></nav><span class="meta" id="who"></span></header>
   <div class="card err" id="offline" hidden>phei is not reachable right now; reconnecting…</div>
   <div id="app"></div>
 </main>
@@ -63,7 +63,7 @@ const retryLater = f => { setTimeout(f, retryWait); retryWait = Math.min(retryWa
 
 async function loginForm() {
   document.getElementById('who').textContent = '';
-  ['nav-inbox','nav-tokens'].forEach(id => document.getElementById(id).hidden = true);
+  ['nav-inbox','nav-usage','nav-tokens'].forEach(id => document.getElementById(id).hidden = true);
   const opts = await api('/api/auth').catch(() => ({}));
   const next = encodeURIComponent(location.pathname + location.hash);
   const tokenForm = `<label>Access token</label><input id="tok" type="password" autocomplete="current-password">
@@ -140,11 +140,31 @@ async function renderTokens(created) {
   });
 }
 
+const num = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : String(n);
+
+// The usage page: what agents reported, summed up.
+async function renderUsage(days = 30) {
+  const s = await api(`/api/usage?days=${days}`).catch(e => ({ error: e.message }));
+  if (s.error) { app.innerHTML = `<div class="card err">${esc(s.error)}</div>`; return; }
+  const row = (name, t) => `<tr><td>${esc(name)}</td><td>${num(t.input_tokens)}</td><td>${num(t.output_tokens)}</td>
+    <td>${num(t.cache_read_tokens + t.cache_write_tokens)}</td><td>${t.cost_usd ? '$' + t.cost_usd.toFixed(2) : ''}</td><td>${t.sessions}</td></tr>`;
+  const table = (title, groups) => groups.length ? `<h2>${title}</h2><div class="card" style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:14px">
+    <tr class="meta"><td></td><td>input</td><td>output</td><td>cache</td><td>cost</td><td>sessions</td></tr>${groups.map(g => row(g.name, g)).join('')}</table></div>` : '';
+  app.innerHTML = `<div class="between"><h2>Usage</h2><select id="days" style="width:auto">${[7, 30, 90].map(d => `<option value="${d}" ${d === days ? 'selected' : ''}>last ${d} days</option>`).join('')}</select></div>
+    ${s.total.sessions ? `<div class="card"><strong>${num(s.total.input_tokens)}</strong> in · <strong>${num(s.total.output_tokens)}</strong> out ·
+      ${num(s.total.cache_read_tokens + s.total.cache_write_tokens)} cache${s.total.cost_usd ? ' · <strong>$' + s.total.cost_usd.toFixed(2) + '</strong>' : ''} · ${s.total.sessions} sessions</div>`
+      : '<div class="empty">No usage reported yet. Agents report with report_usage; for Claude Code, add <code>phei usage hook</code> as a hook (see the README).</div>'}
+    ${table('By machine', s.by_host)}${table('By model', s.by_model)}${table('By agent', s.by_agent)}${table('By day', s.by_day)}`;
+  document.getElementById('days').onchange = e => renderUsage(Number(e.target.value));
+}
+
 function route() {
   const tokens = location.hash === '#tokens' || location.hash === '#settings';
-  document.getElementById('nav-inbox').classList.toggle('on', !tokens);
+  const usage = location.hash === '#usage';
+  document.getElementById('nav-inbox').classList.toggle('on', !tokens && !usage);
+  document.getElementById('nav-usage').classList.toggle('on', usage);
   document.getElementById('nav-tokens').classList.toggle('on', tokens);
-  return tokens ? renderTokens() : renderInbox();
+  return tokens ? renderTokens() : usage ? renderUsage() : renderInbox();
 }
 
 // Renders the answer controls of a question; submit(value) sends the answer.
@@ -231,7 +251,7 @@ function sessionCard(s, messages) {
 // Progress events only redraw the work list, so a half-typed answer survives.
 async function renderInbox(part = 'all') {
   const { questions, runs, sessions, messages } = await api('/api/inbox');
-  if (location.hash === '#tokens' || location.hash === '#settings') return;
+  if (['#tokens', '#settings', '#usage'].includes(location.hash)) return;
   if (part === 'all') {
     app.innerHTML = '<h2>Questions</h2><div id="qs"></div><h2>Work</h2><div id="rs"></div><h2>Connected agents</h2><div id="ss"></div><div class="row" style="margin-top:24px"><button id="out">Log out</button></div>';
     document.getElementById('out').onclick = () => api('/api/logout', { method:'POST' }).then(loginForm);
@@ -299,7 +319,7 @@ async function start() {
   try {
     const me = await api('/api/me');
     document.getElementById('who').textContent = me.name || me.id;
-    ['nav-inbox','nav-tokens'].forEach(id => document.getElementById(id).hidden = false);
+    ['nav-inbox','nav-usage','nav-tokens'].forEach(id => document.getElementById(id).hidden = false);
     window.onhashchange = route;
     await route();
     retryWait = 1000;
