@@ -663,6 +663,20 @@ func (b *Broker) AnswerFromDriver(ctx context.Context, name string, a driver.Ans
 	return b.Answer(ctx, a.QuestionID, u.ID, via, a.Value)
 }
 
+// AnswerResult takes a driver's answer like AnswerFromDriver and reports
+// how it went, for the driver to tell the user.
+func (b *Broker) AnswerResult(ctx context.Context, name string, a driver.Answer) driver.AnswerResult {
+	v, err := b.AnswerFromDriver(ctx, name, a)
+	res := driver.AnswerResult{QuestionID: a.QuestionID, Accepted: err == nil, Status: v.Status}
+	if err != nil {
+		res.Error = err.Error()
+	}
+	if v.Answer != nil {
+		res.AnsweredBy, res.AnsweredVia, res.Value = v.Answer.By, v.Answer.Via, v.Answer.Value
+	}
+	return res
+}
+
 func (b *Broker) expire(id string) {
 	b.mu.Lock()
 	q, ok := b.questions[id]

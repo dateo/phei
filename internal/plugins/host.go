@@ -35,8 +35,9 @@ import (
 const BinaryPrefix = "phei-driver-"
 
 // AnswerSink takes answers drivers receive on their own connections;
-// pluginName is the plugin that received it.
-type AnswerSink func(ctx context.Context, pluginName string, a driver.Answer)
+// pluginName is the plugin that received it. The result goes back to the
+// driver when the answer carries a token.
+type AnswerSink func(ctx context.Context, pluginName string, a driver.Answer) driver.AnswerResult
 
 // Host implements broker.Drivers.
 type Host struct {
@@ -307,7 +308,15 @@ func (h *Host) swap(p *loaded, info driver.Info) error {
 	} else if ch != nil {
 		go func() {
 			for a := range ch {
-				h.sink(actx, p.name, a)
+				res := h.sink(actx, p.name, a)
+				if !res.Accepted {
+					h.log.Info("answer refused", "plugin", p.name, "question", a.QuestionID, "err", res.Error)
+				}
+				if a.Token != "" {
+					if _, err := p.drv.CompleteInbound(actx, a.Token, []driver.AnswerResult{res}); err != nil {
+						h.log.Warn("answer result not delivered", "plugin", p.name, "err", err)
+					}
+				}
 			}
 		}()
 	}

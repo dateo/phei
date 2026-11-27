@@ -132,10 +132,8 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
 	// The broker needs the drivers and the answer links; the plugin host
 	// needs the broker to hand answers to. Close the loop through b.
 	var b *broker.Broker
-	host := plugins.New(cfg, log, func(ctx context.Context, name string, a driver.Answer) {
-		if _, err := b.AnswerFromDriver(ctx, name, a); err != nil {
-			log.Info("answer refused", "driver", name, "question", a.QuestionID, "err", err)
-		}
+	host := plugins.New(cfg, log, func(ctx context.Context, name string, a driver.Answer) driver.AnswerResult {
+		return b.AnswerResult(ctx, name, a)
 	})
 	defer host.Close()
 	httpSrv := web.New(cfg, host, log)

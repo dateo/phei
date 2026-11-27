@@ -66,7 +66,7 @@ func TestThroughPhei(t *testing.T) {
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	var b *broker.Broker
-	host := plugins.New(cfg, log, func(ctx context.Context, name string, a driver.Answer) { _, _ = b.AnswerFromDriver(ctx, name, a) })
+	host := plugins.New(cfg, log, func(ctx context.Context, name string, a driver.Answer) driver.AnswerResult { return b.AnswerResult(ctx, name, a) })
 	t.Cleanup(host.Close)
 	ws := web.New(cfg, host, log)
 	b = broker.New(cfg, host, ws.Link, log)

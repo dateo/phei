@@ -34,7 +34,7 @@ func server(t *testing.T) (*httptest.Server, *broker.Broker) {
 		Users:    []config.User{{ID: "alice", Name: "Alice", TokenSHA256: []string{hex.EncodeToString(sum[:])}, Routes: []config.Route{{Driver: "inbox"}}}},
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	host := plugins.New(cfg, log, func(context.Context, string, driver.Answer) {})
+	host := plugins.New(cfg, log, func(context.Context, string, driver.Answer) driver.AnswerResult { return driver.AnswerResult{} })
 	t.Cleanup(host.Close)
 	ws := web.New(cfg, host, log)
 	b := broker.New(cfg, host, ws.Link, log)

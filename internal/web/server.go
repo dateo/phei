@@ -324,14 +324,9 @@ func (s *Server) inbound(w http.ResponseWriter, r *http.Request) {
 	}
 	var results []driver.AnswerResult
 	for _, a := range resp.Answers {
-		v, err := s.b.AnswerFromDriver(r.Context(), name, a)
-		res := driver.AnswerResult{QuestionID: a.QuestionID, Accepted: err == nil, Status: v.Status}
-		if err != nil {
-			res.Error = err.Error()
-			s.log.Info("inbound answer refused", "driver", name, "question", a.QuestionID, "err", err)
-		}
-		if v.Answer != nil {
-			res.AnsweredBy, res.AnsweredVia, res.Value = v.Answer.By, v.Answer.Via, v.Answer.Value
+		res := s.b.AnswerResult(r.Context(), name, a)
+		if !res.Accepted {
+			s.log.Info("inbound answer refused", "driver", name, "question", a.QuestionID, "err", res.Error)
 		}
 		results = append(results, res)
 	}

@@ -277,11 +277,11 @@ func fromPB(d *pb.Delivery) driver.Delivery {
 }
 
 func answerToPB(a driver.Answer) *pb.Answer {
-	return &pb.Answer{QuestionId: a.QuestionID, Identity: a.Identity, ValueJson: a.Value, Channel: a.Channel, IdentityKey: a.IdentityKey}
+	return &pb.Answer{QuestionId: a.QuestionID, Identity: a.Identity, ValueJson: a.Value, Channel: a.Channel, IdentityKey: a.IdentityKey, Token: a.Token}
 }
 
 func answerFromPB(a *pb.Answer) driver.Answer {
-	return driver.Answer{QuestionID: a.QuestionId, Identity: a.Identity, Value: a.ValueJson, Channel: a.Channel, IdentityKey: a.IdentityKey}
+	return driver.Answer{QuestionID: a.QuestionId, Identity: a.Identity, Value: a.ValueJson, Channel: a.Channel, IdentityKey: a.IdentityKey, Token: a.Token}
 }
 
 func inboundToPB(r driver.InboundResponse) *pb.InboundResponse {

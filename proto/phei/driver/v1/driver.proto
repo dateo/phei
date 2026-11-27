@@ -179,4 +179,7 @@ message Answer {
   string channel = 4;
   // The address key identity is matched against; defaults to channel.
   string identity_key = 5;
+  // On an answer from the Answers stream: phei reports how it went with
+  // CompleteInbound(token), so the driver can tell the user.
+  string token = 6;
 }

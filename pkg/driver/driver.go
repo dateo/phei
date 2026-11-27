@@ -167,6 +167,9 @@ type Answer struct {
 	// Channel is where it was given; empty means the plugin's name.
 	Channel     string `json:"channel,omitempty"`
 	IdentityKey string `json:"identityKey,omitempty"`
+	// Token, on an answer from the Answers stream, has phei report how it
+	// went through CompleteInbound(Token).
+	Token string `json:"token,omitempty"`
 }
 
 // Driver is a channel.
