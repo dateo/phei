@@ -125,6 +125,9 @@ func tokenCmd() *cobra.Command {
 					return err
 				}
 			}
+			if err := keepOutOfGit(cfgPath); err != nil {
+				return err
+			}
 			fmt.Printf("\n(Re)start `phei serve -c %s` to use it.\n", cfgPath)
 			return nil
 		},
@@ -315,12 +318,24 @@ func writeEnv(cfgPath, tok string) error {
 	} else {
 		fmt.Printf("wrote PHEI_TOKEN to %s\n", envPath)
 	}
-	did, err := ignoreInGit(envPath)
-	if err != nil {
-		return fmt.Errorf("keeping %s out of git: %w", envPath, err)
+	return keepOutOfGit(envPath)
+}
+
+// keepOutOfGit has git ignore path, and for a config also its state file
+// next to it: the config holds the secret, the state file token hashes.
+func keepOutOfGit(path string) error {
+	paths := []string{path}
+	if cfg, err := config.Load(path); err == nil && cfg.StateFile != "" && filepath.Dir(cfg.StateFile) == filepath.Dir(path) {
+		paths = append(paths, cfg.StateFile)
 	}
-	if did != "" {
-		fmt.Println(did)
+	for _, p := range paths {
+		did, err := ignoreInGit(p)
+		if err != nil {
+			return fmt.Errorf("keeping %s out of git: %w", p, err)
+		}
+		if did != "" {
+			fmt.Println(did)
+		}
 	}
 	return nil
 }

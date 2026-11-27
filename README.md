@@ -245,8 +245,9 @@ phei tui          # in another terminal; reads the token from .env
 
 `phei token` adds a token to an existing config the same way (`-u` names the
 user; a new name adds a user). It also writes `PHEI_TOKEN` and `PHEI_URL` to
-the `.env` next to the config (`--no-env` skips that), and adds it to the
-`.gitignore` there when the directory is in a git repository.
+the `.env` next to the config (`--no-env` skips that). When the directory is
+in a git repository, it adds `.env`, the config (it holds the `secret`) and the
+state file to the `.gitignore` there.
 `phei.example.yaml` shows every option.
 
 Open `http://127.0.0.1:7777` and log in with the token, or run
