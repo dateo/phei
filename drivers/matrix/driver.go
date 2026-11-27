@@ -342,8 +342,12 @@ func (d *Driver) Update(ctx context.Context, r string, del driver.Delivery) erro
 	if err != nil {
 		return err
 	}
-	if strings.HasPrefix(item, "r_") && del.Status != "" && del.Status != "active" {
-		d.endRun(ctx, cli, item)
+	if strings.HasPrefix(item, "r_") {
+		if del.Status != "" && del.Status != "active" {
+			d.endRun(ctx, cli, item)
+		} else {
+			d.knowRun(room, ev, item)
+		}
 	}
 	return edit(ctx, cli, room, ev, render(del))
 }
@@ -369,6 +373,30 @@ func (d *Driver) offerRun(ctx context.Context, cli *mautrix.Client, r *runMsg) {
 		r.reactions = append(r.reactions, resp.EventID)
 		d.mu.Unlock()
 	}
+}
+
+// knowRun remembers an active run the bot showed before it restarted, so
+// a message straight into the DM can reach it again.
+func (d *Driver) knowRun(room id.RoomID, ev id.EventID, runID string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if _, ok := d.runByID[runID]; !ok {
+		r := &runMsg{runID: runID, room: room, event: ev}
+		d.runs[ev], d.runByID[runID] = r, r
+	}
+}
+
+// activeRuns are the runs in room whose agents still listen.
+func (d *Driver) activeRuns(room id.RoomID) []*runMsg {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []*runMsg
+	for _, r := range d.runByID {
+		if r.room == room && !r.ended {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // endRun withdraws what the bot offered under an ended run.
@@ -523,17 +551,71 @@ func (d *Driver) onMessage(ctx context.Context, ev *event.Event) {
 		return
 	}
 	if runID, root := d.runThread(ctx, ev, m); runID != "" {
-		cmd, prompt := command(text)
-		d.hand(ctx, driver.Answer{Command: cmd, RunID: runID, Identity: string(ev.Sender), Text: prompt},
-			pendingAns{room: ev.RoomID, event: ev.ID, thread: root, command: cmd})
+		d.toRun(ctx, ev, runID, root, text)
 		return
 	}
-	qid, thread := d.questionFor(ctx, ev, m)
-	if qid == "" {
+	if qid, thread := d.questionThread(ctx, ev, m); qid != "" {
+		d.answer(ctx, ev, qid, thread, text)
 		return
 	}
+	d.straight(ctx, ev, text)
+}
+
+// toRun hands a message about a run to phei for its agent.
+func (d *Driver) toRun(ctx context.Context, ev *event.Event, runID string, root id.EventID, text string) {
+	cmd, prompt := command(text)
+	d.hand(ctx, driver.Answer{Command: cmd, RunID: runID, Identity: string(ev.Sender), Text: prompt},
+		pendingAns{room: ev.RoomID, event: ev.ID, thread: root, command: cmd})
+}
+
+func (d *Driver) answer(ctx context.Context, ev *event.Event, qid string, thread id.EventID, text string) {
 	d.hand(ctx, driver.Answer{QuestionID: qid, Identity: string(ev.Sender), Text: text},
 		pendingAns{room: ev.RoomID, event: ev.ID, thread: thread})
+}
+
+// straight handles a message outside any question's or run's thread: it
+// goes to the only open question, or else to the only active run, so
+// people don't have to find a thread when there is just one thing to talk
+// to. !stop and !status always mean a run. With several of a kind, the
+// bot asks for the thread instead of guessing.
+func (d *Driver) straight(ctx context.Context, ev *event.Event, text string) {
+	d.mu.Lock()
+	var open []*question
+	for _, q := range d.questions {
+		if q.room == ev.RoomID && !q.closed {
+			open = append(open, q)
+		}
+	}
+	dm := d.dms[ev.RoomID]
+	d.mu.Unlock()
+	runs := d.activeRuns(ev.RoomID)
+	tell := func(text string) { d.say(ctx, ev.RoomID, "", ev.ID, text) }
+	const several = "Several agents are running here; please reply in the thread of the run you mean " +
+		"(or react ⏹ on it to stop it, 🔄 for its status)."
+
+	if cmd, _ := command(text); cmd != driver.CommandPrompt {
+		switch {
+		case len(runs) == 1:
+			d.toRun(ctx, ev, runs[0].runID, runs[0].event, text)
+		case len(runs) > 1:
+			tell(several)
+		case dm || len(open) > 0:
+			tell("No agent is running here right now.")
+		}
+		return
+	}
+	switch {
+	case len(open) == 1:
+		d.answer(ctx, ev, open[0].d.QuestionID, open[0].event, text)
+	case len(open) > 1:
+		tell("Several questions are open; please reply in the thread of the one you are answering.")
+	case len(runs) == 1:
+		d.toRun(ctx, ev, runs[0].runID, runs[0].event, text)
+	case len(runs) > 1:
+		tell(several)
+	case dm:
+		tell("No question is open and no agent is running here right now.")
+	}
 }
 
 // command reads a message in a run's thread: !stop and !status are those
@@ -548,20 +630,24 @@ func command(text string) (cmd, prompt string) {
 	return driver.CommandPrompt, text
 }
 
+// relTarget is the event a message is about: its thread's root, or the
+// message it replies to.
+func relTarget(m *event.MessageEventContent) id.EventID {
+	switch rel := m.RelatesTo; {
+	case rel == nil:
+		return ""
+	case rel.Type == event.RelThread:
+		return rel.EventID
+	case rel.InReplyTo != nil:
+		return rel.InReplyTo.EventID
+	}
+	return ""
+}
+
 // runThread is the run a message is about: the run whose message is the
 // root of its thread, or the one it replies to.
 func (d *Driver) runThread(ctx context.Context, ev *event.Event, m *event.MessageEventContent) (runID string, root id.EventID) {
-	rel := m.RelatesTo
-	if rel == nil {
-		return "", ""
-	}
-	var target id.EventID
-	switch {
-	case rel.Type == event.RelThread:
-		target = rel.EventID
-	case rel.InReplyTo != nil:
-		target = rel.InReplyTo.EventID
-	}
+	target := relTarget(m)
 	if target == "" {
 		return "", ""
 	}
@@ -699,42 +785,15 @@ func (d *Driver) hand(ctx context.Context, a driver.Answer, p pendingAns) {
 	}
 }
 
-// questionFor finds the question a message answers: the root of its
-// thread, the message it replies to, or the only open one in a DM. It
-// returns "" when the message answers nothing, after telling the person
-// why if they likely meant to.
-func (d *Driver) questionFor(ctx context.Context, ev *event.Event, m *event.MessageEventContent) (qid string, thread id.EventID) {
-	if rel := m.RelatesTo; rel != nil {
-		var target id.EventID
-		switch {
-		case rel.Type == event.RelThread:
-			target = rel.EventID
-		case rel.InReplyTo != nil:
-			target = rel.InReplyTo.EventID
-		}
-		if target != "" {
-			if kind, qid := d.itemOf(ctx, ev.RoomID, target); kind == "q" {
-				return qid, target
-			}
-		}
+// questionThread is the question a message is about: the root of its
+// thread, or the message it replies to.
+func (d *Driver) questionThread(ctx context.Context, ev *event.Event, m *event.MessageEventContent) (qid string, thread id.EventID) {
+	target := relTarget(m)
+	if target == "" {
+		return "", ""
 	}
-	d.mu.Lock()
-	var open []*question
-	for _, q := range d.questions {
-		if q.room == ev.RoomID && !q.closed {
-			open = append(open, q)
-		}
-	}
-	dm := d.dms[ev.RoomID]
-	d.mu.Unlock()
-	switch {
-	case len(open) == 1:
-		return open[0].d.QuestionID, open[0].event
-	case len(open) > 1:
-		d.say(ctx, ev.RoomID, "", ev.ID, "Several questions are open; please reply in the thread of the one you are answering.")
-	case dm:
-		d.say(ctx, ev.RoomID, "", ev.ID, "No question is open here right now. To message an agent, reply in the thread of its run "+
-			"(or react ⏹ to stop it, 🔄 for its status).")
+	if kind, qid := d.itemOf(ctx, ev.RoomID, target); kind == "q" {
+		return qid, target
 	}
 	return "", ""
 }
