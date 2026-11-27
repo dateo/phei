@@ -12,7 +12,10 @@ package plugins
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -35,6 +38,56 @@ import (
 // BinaryPrefix is the name prefix of a driver plugin binary.
 const BinaryPrefix = "phei-driver-"
 
+// SignatureSuffix ends the name of a plugin's minisign signature, next to
+// the binary.
+const SignatureSuffix = ".minisig"
+
+// checked reads the binary at path, checks its signature against the
+// plugin keys, and writes the very bytes it checked to a file of its own
+// in the exec directory, so that replacing the binary after the check
+// changes nothing. It returns that file, its SHA-256 and who signed it.
+func (h *Host) checked(path string) (exe string, sum []byte, signer string, err error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", nil, "", err
+	}
+	signer = "unsigned"
+	if len(h.keys) > 0 {
+		sig, err := os.ReadFile(path + SignatureSuffix)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil, "", fmt.Errorf("not signed: %s is missing", filepath.Base(path)+SignatureSuffix)
+		}
+		if err != nil {
+			return "", nil, "", err
+		}
+		key, comment, err := verifySignature(h.keys, data, sig)
+		if err != nil {
+			return "", nil, "", fmt.Errorf("signature: %w", err)
+		}
+		signer = key.String()
+		if comment != "" {
+			signer += " (" + comment + ")"
+		}
+	}
+	f, err := os.CreateTemp(h.execDir, filepath.Base(path)+".*")
+	if err != nil {
+		return "", nil, "", err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Chmod(0o700)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return "", nil, "", err
+	}
+	s := sha256.Sum256(data)
+	return f.Name(), s[:], signer, nil
+}
+
 // AnswerSink takes answers drivers receive on their own connections;
 // pluginName is the plugin that received it. The result goes back to the
 // driver when the answer carries a token.
@@ -45,6 +98,12 @@ type Host struct {
 	cfg  *config.Config
 	log  *slog.Logger
 	sink AnswerSink
+
+	// keys are the plugin_keys plugins must be signed with; none means
+	// plugins load unsigned. execDir holds the checked copies phei starts.
+	keys       []PublicKey
+	execDir    string
+	ownExecDir bool
 
 	mu sync.RWMutex
 	// channels maps every driver name routes can use to its plugin.
@@ -145,9 +204,27 @@ func (h *Host) Start(ctx context.Context) error {
 	if err := os.MkdirAll(h.cfg.PluginDir, 0o755); err != nil {
 		return err
 	}
+	keys, err := LoadKeys(h.cfg.PluginKeys)
+	if err != nil {
+		return err
+	}
+	h.keys = keys
+	if len(keys) == 0 {
+		h.log.Warn("plugin_keys is not set: plugins are started without checking a signature")
+	}
+	if h.execDir = h.cfg.PluginExecDir; h.execDir == "" {
+		if h.execDir, err = os.MkdirTemp("", "phei-plugins-"); err != nil {
+			return err
+		}
+		h.ownExecDir = true
+	} else if err := os.MkdirAll(h.execDir, 0o700); err != nil {
+		return err
+	}
 	matches, _ := filepath.Glob(filepath.Join(h.cfg.PluginDir, BinaryPrefix+"*"))
 	for _, path := range matches {
-		h.load(ctx, path)
+		if !strings.HasSuffix(path, SignatureSuffix) {
+			h.load(ctx, path)
+		}
 	}
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
@@ -178,7 +255,8 @@ func (h *Host) watch(ctx context.Context, w *fsnotify.Watcher) {
 			if !strings.HasPrefix(filepath.Base(ev.Name), BinaryPrefix) {
 				continue
 			}
-			path := ev.Name
+			// A new signature is a reason to try its binary again.
+			path := strings.TrimSuffix(ev.Name, SignatureSuffix)
 			if t, ok := pending[path]; ok {
 				t.Stop()
 			}
@@ -222,11 +300,19 @@ func (h *Host) load(ctx context.Context, path string) {
 	if cur != nil && !st.ModTime().After(cur.modTime) {
 		return
 	}
+	exe, sum, signer, err := h.checked(path)
+	if err != nil {
+		h.log.Error("plugin not loaded", "plugin", name, "path", path, "err", err)
+		return
+	}
+	// The process runs from the copy; it can go once started.
+	defer os.Remove(exe)
 
 	client := plugin.NewClient(&plugin.ClientConfig{
 		HandshakeConfig:  sdk.HandshakeConfig,
 		Plugins:          plugin.PluginSet{sdk.PluginName: &sdk.GRPCPlugin{}},
-		Cmd:              exec.Command(path),
+		Cmd:              exec.Command(exe),
+		SecureConfig:     &plugin.SecureConfig{Checksum: sum, Hash: sha256.New()},
 		AllowedProtocols: []plugin.Protocol{plugin.ProtocolGRPC},
 		Logger:           hclog.New(&hclog.LoggerOptions{Name: "plugin." + name, Level: hclog.Info}),
 		// What the plugin writes to its stdout and stderr comes over gRPC.
@@ -277,7 +363,7 @@ func (h *Host) load(ctx context.Context, path string) {
 	for _, c := range info.ChannelInfos() {
 		names = append(names, c.Name)
 	}
-	h.log.Info("plugin loaded", "plugin", name, "version", info.Version, "channels", names, "reload", cur != nil)
+	h.log.Info("plugin loaded", "plugin", name, "version", info.Version, "channels", names, "reload", cur != nil, "signed", signer)
 }
 
 // swap makes p the current generation of its plugin for every channel it
@@ -363,6 +449,9 @@ func (h *Host) unload(path string) {
 func (h *Host) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.ownExecDir {
+		defer os.RemoveAll(h.execDir)
+	}
 	stopped := map[*loaded]bool{}
 	for name, c := range h.channels {
 		if !stopped[c.p] {
