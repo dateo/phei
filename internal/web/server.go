@@ -147,7 +147,11 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, string)) http
 	return func(w http.ResponseWriter, r *http.Request) {
 		p := s.principal(r)
 		if p == "" {
-			writeErr(w, http.StatusUnauthorized, "log in")
+			msg := "log in"
+			if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+				msg = "unknown token"
+			}
+			writeErr(w, http.StatusUnauthorized, msg)
 			return
 		}
 		h(w, r, p)

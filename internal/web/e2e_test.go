@@ -50,7 +50,9 @@ func start(t *testing.T) (*httptest.Server, *Server) {
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	var b *broker.Broker
-	host := plugins.New(cfg, log, func(ctx context.Context, name string, a driver.Answer) driver.AnswerResult { return b.AnswerResult(ctx, name, a) })
+	host := plugins.New(cfg, log, func(ctx context.Context, name string, a driver.Answer) driver.AnswerResult {
+		return b.AnswerResult(ctx, name, a)
+	})
 	t.Cleanup(host.Close)
 	ws := New(cfg, host, log)
 	b = broker.New(cfg, host, ws.Link, log)

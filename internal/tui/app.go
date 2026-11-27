@@ -6,6 +6,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -23,6 +24,12 @@ import (
 func Run(ctx context.Context, baseURL, token string) error {
 	c := &Client{BaseURL: strings.TrimSuffix(baseURL, "/"), Token: token, HTTP: &http.Client{Timeout: 15 * time.Second}}
 	me, err := c.Me(ctx)
+	if errors.Is(err, ErrUnauthorized) {
+		return fmt.Errorf("%s: %w.\n"+
+			"Check that its token_sha256 is under your user in the config that server was started with,\n"+
+			"that the server was restarted since (it reads the config at start), and that no other phei\n"+
+			"holds the port. `phei token check -c <config>` tells which user a token belongs to", baseURL, err)
+	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", baseURL, err)
 	}

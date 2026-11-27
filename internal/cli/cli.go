@@ -54,13 +54,13 @@ func tuiCmd() *cobra.Command {
 		Short: "Answer questions and follow your agents in the terminal",
 		Long:  "Connects to a phei server as the user of the token in $PHEI_TOKEN or --token-file.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			token := os.Getenv("PHEI_TOKEN")
+			token := cleanToken(os.Getenv("PHEI_TOKEN"))
 			if tokenFile != "" {
 				b, err := os.ReadFile(tokenFile)
 				if err != nil {
 					return err
 				}
-				token = strings.TrimSpace(string(b))
+				token = cleanToken(string(b))
 			}
 			if token == "" {
 				return errors.New("set PHEI_TOKEN or pass --token-file")
@@ -80,9 +80,11 @@ func versionCmd() *cobra.Command {
 }
 
 func tokenCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "token",
 		Short: "Make a new access token and the hash to put in token_sha256",
+		Long: "Prints a new token and its hash. The token goes to the agent or the TUI (PHEI_TOKEN);\n" +
+			"the hash goes under the user's token_sha256 in the config, and the server reads it at start.",
 		RunE: func(*cobra.Command, []string) error {
 			b := make([]byte, 24)
 			if _, err := rand.Read(b); err != nil {
@@ -94,6 +96,41 @@ func tokenCmd() *cobra.Command {
 			return nil
 		},
 	}
+	var cfgPath string
+	check := &cobra.Command{
+		Use:   "check",
+		Short: "Tell which user of a config the token in $PHEI_TOKEN belongs to",
+		RunE: func(*cobra.Command, []string) error {
+			cfg, err := config.Load(cfgPath)
+			if err != nil {
+				return err
+			}
+			tok := cleanToken(os.Getenv("PHEI_TOKEN"))
+			if tok == "" {
+				return errors.New("put the token in PHEI_TOKEN")
+			}
+			sum := sha256.Sum256([]byte(tok))
+			if u := cfg.UserByToken(tok); u != nil {
+				fmt.Printf("%s: the token belongs to user %q\n", cfgPath, u.ID)
+				return nil
+			}
+			return fmt.Errorf("%s: no user has this token; add token_sha256: %s under a user and restart the server", cfgPath, hex.EncodeToString(sum[:]))
+		},
+	}
+	check.Flags().StringVarP(&cfgPath, "config", "c", "phei.yaml", "config file")
+	cmd.AddCommand(check)
+	return cmd
+}
+
+// cleanToken takes a token from wherever a person pasted it from: with
+// spaces and newlines, or as the whole output of `phei token`.
+func cleanToken(s string) string {
+	for _, f := range strings.Fields(s) {
+		if strings.HasPrefix(f, "phei_") {
+			return f
+		}
+	}
+	return strings.TrimSpace(s)
 }
 
 func serveCmd() *cobra.Command {

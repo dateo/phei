@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,9 @@ import (
 
 	"gitlab.autonubil.net/czeumer/phei/internal/broker"
 )
+
+// ErrUnauthorized means the server does not accept the token.
+var ErrUnauthorized = errors.New("the server does not accept this token")
 
 // Client talks to a phei server's inbox API with a user's token.
 type Client struct {
@@ -49,6 +53,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		_ = json.NewDecoder(resp.Body).Decode(&e)
 		if e.Error == "" {
 			e.Error = resp.Status
+		}
+		if resp.StatusCode == http.StatusUnauthorized {
+			return fmt.Errorf("%w: %s", ErrUnauthorized, e.Error)
 		}
 		return fmt.Errorf("%s", e.Error)
 	}
