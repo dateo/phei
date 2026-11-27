@@ -47,9 +47,9 @@ type (
 		inbox Inbox
 		err   error
 	}
-	eventMsg    broker.Event
-	connMsg     struct{ err error }
-	meMsg       struct {
+	eventMsg broker.Event
+	connMsg  struct{ err error }
+	meMsg    struct {
 		me  Me
 		err error
 	}
