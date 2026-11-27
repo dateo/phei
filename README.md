@@ -157,8 +157,9 @@ Available:
 | `rocketchat` | `rocketchat` | DMs from a bot user, edited in place; people answer by replying (yes/no, an option's number, text, `field: value` lines), which phei reads against the question |
 | `slack` | `slack` | DMs from the phei app over Socket Mode: buttons, a select menu, or a form in a modal; replies in the thread work too; edited in place |
 | `mail` | `mail` | SMTP out; people answer by replying (or with one-click `mailto:` buttons), read over IMAP IDLE and matched to the question by a tag signed for the recipient |
+| `signal` | `signal` | Messages from phei's own number through the `signal-cli` daemon, edited in place within Signal's limits; people answer by replying (quoting the question when several are open) or with 👍 / 👎 |
 
-Setup: [docs/matrix.md](docs/matrix.md), [docs/microsoft.md](docs/microsoft.md), [docs/rocketchat.md](docs/rocketchat.md), [docs/slack.md](docs/slack.md), [docs/mail.md](docs/mail.md).
+Setup: [docs/matrix.md](docs/matrix.md), [docs/microsoft.md](docs/microsoft.md), [docs/rocketchat.md](docs/rocketchat.md), [docs/slack.md](docs/slack.md), [docs/mail.md](docs/mail.md), [docs/signal.md](docs/signal.md).
 
 Channels without buttons hand phei what the person typed, and phei reads it
 against the question (`driver.ParseTextAnswer`), so every such driver answers
@@ -168,7 +169,6 @@ Planned:
 
 | Driver | How |
 |---|---|
-| `signal` | `signal-cli` in JSON-RPC daemon mode with its own number |
 | `whatsapp` | WhatsApp Business Cloud API. Outside the 24-hour window only approved templates can be sent, and interactive replies allow at most 3 buttons or a 10-row list |
 
 SMS is left out for now.
@@ -406,6 +406,7 @@ Early. Working:
 - Rocket.Chat (`phei-driver-rocketchat`), tested against a simulated Rocket.Chat so far
 - Slack (`phei-driver-slack`), tested against a simulated Slack so far
 - mail (`phei-driver-mail`), tested against local SMTP and IMAP servers so far
+- Signal (`phei-driver-signal`), tested against a simulated signal-cli so far
 
 Next:
 

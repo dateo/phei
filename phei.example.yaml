@@ -82,6 +82,11 @@ drivers:
   #     host: imap.example.com
   #     username: phei@example.com
   #     password_env: PHEI_MAIL_PASSWORD
+  # Signal through a signal-cli daemon, see docs/signal.md. Users need
+  # addresses.signal (their number, quoted).
+  # signal:
+  #   url: http://127.0.0.1:8080
+  #   account: "+4915100000000"
   # Rocket.Chat, see docs/rocketchat.md. Users need addresses.rocketchat
   # (their username).
   # rocketchat:
