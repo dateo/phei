@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -26,7 +27,10 @@ type Config struct {
 	// start, so links do not survive a restart.
 	Secret string `yaml:"secret"`
 	// PluginDir holds phei-driver-<name> binaries; it is watched for changes.
-	PluginDir string         `yaml:"plugin_dir"`
+	PluginDir string `yaml:"plugin_dir"`
+	// StateFile is the bbolt database runs and questions are kept in across
+	// restarts. Empty keeps them in memory only.
+	StateFile string         `yaml:"state_file"`
 	Defaults  Defaults       `yaml:"defaults"`
 	Users     []User         `yaml:"users"`
 	Drivers   map[string]any `yaml:"drivers"`
@@ -36,6 +40,11 @@ type Config struct {
 type Defaults struct {
 	AskTimeout       time.Duration `yaml:"ask_timeout"`
 	ProgressInterval time.Duration `yaml:"progress_interval"`
+	// Retention is how long answered questions and ended runs are kept.
+	Retention time.Duration `yaml:"retention"`
+	// RunGrace is how long after a restart an active run waits for its
+	// agent to report again before it is abandoned.
+	RunGrace time.Duration `yaml:"run_grace"`
 }
 
 // User is a person phei brokers for. Each MCP session belongs to one user,
@@ -75,6 +84,14 @@ func Load(path string) (*Config, error) {
 	if err := yaml.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	// Paths in the file are relative to it, not to wherever phei was
+	// started from (an agent starts a stdio phei anywhere).
+	dir := filepath.Dir(path)
+	for _, p := range []*string{&c.StateFile, &c.PluginDir} {
+		if *p != "" && !filepath.IsAbs(*p) {
+			*p = filepath.Join(dir, *p)
+		}
+	}
 	return &c, c.normalize()
 }
 
@@ -91,6 +108,12 @@ func (c *Config) normalize() error {
 	}
 	if c.Defaults.ProgressInterval == 0 {
 		c.Defaults.ProgressInterval = 2 * time.Second
+	}
+	if c.Defaults.Retention == 0 {
+		c.Defaults.Retention = 7 * 24 * time.Hour
+	}
+	if c.Defaults.RunGrace == 0 {
+		c.Defaults.RunGrace = 10 * time.Minute
 	}
 	seen := map[string]bool{}
 	for i, u := range c.Users {

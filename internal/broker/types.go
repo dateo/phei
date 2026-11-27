@@ -104,6 +104,7 @@ type QuestionView struct {
 	Expires   time.Time       `json:"expires"`
 	Status    string          `json:"status"`
 	Answer    *Answer         `json:"answer,omitempty"`
+	Settled   *time.Time      `json:"settled,omitempty"`
 }
 
 // Event is pushed to a principal's subscribers (web inbox, TUI).

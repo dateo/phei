@@ -1,0 +1,126 @@
+// Package store keeps phei's state in a bbolt file.
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"go.etcd.io/bbolt"
+
+	"gitlab.autonubil.net/czeumer/phei/internal/broker"
+)
+
+// schemaVersion is bumped when records change incompatibly.
+const schemaVersion = "1"
+
+var (
+	bucketMeta      = []byte("meta")
+	bucketRuns      = []byte("runs")
+	bucketQuestions = []byte("questions")
+	keyVersion      = []byte("version")
+)
+
+// ErrLocked means another process has the file open.
+var ErrLocked = errors.New("state file is in use by another phei")
+
+// Bolt implements broker.Store.
+type Bolt struct {
+	db *bbolt.DB
+}
+
+var _ broker.Store = (*Bolt)(nil)
+
+// Open opens or creates the state file at path. It fails with ErrLocked if
+// another process holds it, rather than waiting.
+func Open(path string) (*Bolt, error) {
+	db, err := bbolt.Open(path, 0o600, &bbolt.Options{Timeout: time.Second})
+	if errors.Is(err, bbolt.ErrTimeout) {
+		return nil, fmt.Errorf("%s: %w", path, ErrLocked)
+	}
+	if err != nil {
+		return nil, err
+	}
+	err = db.Update(func(tx *bbolt.Tx) error {
+		for _, name := range [][]byte{bucketMeta, bucketRuns, bucketQuestions} {
+			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
+				return err
+			}
+		}
+		meta := tx.Bucket(bucketMeta)
+		switch v := meta.Get(keyVersion); {
+		case v == nil:
+			return meta.Put(keyVersion, []byte(schemaVersion))
+		case string(v) != schemaVersion:
+			return fmt.Errorf("state file has schema %s, this phei reads %s", v, schemaVersion)
+		}
+		return nil
+	})
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return &Bolt{db: db}, nil
+}
+
+func (s *Bolt) Apply(runs []broker.RunRecord, questions []broker.QuestionRecord, deleteRuns, deleteQuestions []string) error {
+	return s.db.Update(func(tx *bbolt.Tx) error {
+		rb, qb := tx.Bucket(bucketRuns), tx.Bucket(bucketQuestions)
+		for _, r := range runs {
+			if err := put(rb, r.Run.ID, r); err != nil {
+				return err
+			}
+		}
+		for _, q := range questions {
+			if err := put(qb, q.Question.ID, q); err != nil {
+				return err
+			}
+		}
+		for _, id := range deleteRuns {
+			if err := rb.Delete([]byte(id)); err != nil {
+				return err
+			}
+		}
+		for _, id := range deleteQuestions {
+			if err := qb.Delete([]byte(id)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func put(b *bbolt.Bucket, id string, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return b.Put([]byte(id), data)
+}
+
+func (s *Bolt) Load() (runs []broker.RunRecord, questions []broker.QuestionRecord, err error) {
+	err = s.db.View(func(tx *bbolt.Tx) error {
+		if err := tx.Bucket(bucketRuns).ForEach(func(k, v []byte) error {
+			var r broker.RunRecord
+			if err := json.Unmarshal(v, &r); err != nil {
+				return fmt.Errorf("run %s: %w", k, err)
+			}
+			runs = append(runs, r)
+			return nil
+		}); err != nil {
+			return err
+		}
+		return tx.Bucket(bucketQuestions).ForEach(func(k, v []byte) error {
+			var q broker.QuestionRecord
+			if err := json.Unmarshal(v, &q); err != nil {
+				return fmt.Errorf("question %s: %w", k, err)
+			}
+			questions = append(questions, q)
+			return nil
+		})
+	})
+	return runs, questions, err
+}
+
+func (s *Bolt) Close() error { return s.db.Close() }

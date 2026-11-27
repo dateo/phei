@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gitlab.autonubil.net/czeumer/phei/internal/config"
@@ -41,6 +42,15 @@ type Broker struct {
 	runs      map[string]*run
 	questions map[string]*question
 	subs      map[string]map[chan Event]struct{}
+
+	// Persistence (persist.go): saves feeds the writer while a store is
+	// attached; nil means state lives in memory only.
+	store     Store
+	saves     chan saveOp
+	saved     chan struct{}
+	stop      chan struct{}
+	closeOnce sync.Once
+	inflight  atomic.Int64
 }
 
 type run struct {
@@ -57,6 +67,7 @@ type question struct {
 	out        serial
 	timers     []*time.Timer
 	done       chan struct{}
+	onTimeout  string
 }
 
 // New returns a broker. link may be nil, then no answer links are sent.
@@ -64,13 +75,16 @@ func New(cfg *config.Config, drivers Drivers, link LinkFunc, log *slog.Logger) *
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Broker{
+	b := &Broker{
 		cfg: cfg, drivers: drivers, link: link, log: log, now: time.Now,
 		sessions:  map[string]*Session{},
 		runs:      map[string]*run{},
 		questions: map[string]*question{},
 		subs:      map[string]map[chan Event]struct{}{},
+		stop:      make(chan struct{}),
 	}
+	go b.pruneLoop()
+	return b
 }
 
 // OpenSession registers (or touches) an agent session of principal.
@@ -108,15 +122,15 @@ func (b *Broker) CloseSession(id string) {
 		return
 	}
 	s.Closed = true
-	var active []string
+	var active []*run
 	for _, r := range b.runs {
 		if r.SessionID == id && r.Status == RunActive {
-			active = append(active, r.ID)
+			active = append(active, r)
 		}
 	}
 	b.mu.Unlock()
-	for _, rid := range active {
-		_ = b.endRun(context.Background(), id, rid, RunAbandoned, "the agent session ended")
+	for _, r := range active {
+		_ = b.finishRun(r, RunAbandoned, "the agent session ended")
 	}
 }
 
@@ -158,6 +172,7 @@ func (b *Broker) StartRun(ctx context.Context, sessionID, title, summary, urgenc
 		Started: now, Updated: now,
 	}}
 	b.runs[r.ID] = r
+	b.saveRun(r)
 	view := r.RunView
 	b.mu.Unlock()
 
@@ -183,6 +198,7 @@ func (b *Broker) Progress(ctx context.Context, sessionID, runID, message, step s
 	if percent > 0 {
 		r.Percent = min(percent, 100)
 	}
+	b.saveRun(r)
 	view := r.RunView
 	wait := b.cfg.Defaults.ProgressInterval - b.now().Sub(r.lastSent)
 	if wait > 0 {
@@ -219,7 +235,7 @@ func (b *Broker) flushProgress(r *run) {
 // on routes that explicitly asked for progress events.
 func (b *Broker) sendProgress(r *run, view RunView) {
 	d := b.runDelivery(view, driver.EventProgress)
-	r.out.do(func() {
+	b.async(&r.out, func() {
 		b.mu.Lock()
 		existing := slices.Clone(r.deliveries)
 		b.mu.Unlock()
@@ -261,13 +277,20 @@ func (b *Broker) EndRun(ctx context.Context, sessionID, runID, status, summary s
 func (b *Broker) endRun(_ context.Context, sessionID, runID, status, summary string) error {
 	b.mu.Lock()
 	r, err := b.ownRun(sessionID, runID)
+	b.mu.Unlock()
 	if err != nil {
-		b.mu.Unlock()
 		return err
 	}
+	return b.finishRun(r, status, summary)
+}
+
+// finishRun ends r, whoever asks: its agent, a closed session, or the
+// restart grace period.
+func (b *Broker) finishRun(r *run, status, summary string) error {
+	b.mu.Lock()
 	if r.Status != RunActive {
 		b.mu.Unlock()
-		return fmt.Errorf("%w: run %s is %s", ErrSettled, runID, r.Status)
+		return fmt.Errorf("%w: run %s is %s", ErrSettled, r.ID, r.Status)
 	}
 	if r.flush != nil {
 		r.flush.Stop()
@@ -281,12 +304,13 @@ func (b *Broker) endRun(_ context.Context, sessionID, runID, status, summary str
 	if status == RunSuccess {
 		r.Percent = 100
 	}
+	b.saveRun(r)
 	view := r.RunView
 	b.mu.Unlock()
 
 	b.publish(view.Principal, Event{Type: EvRunEnded, Run: &view})
 	d := b.runDelivery(view, driver.EventEnd)
-	r.out.do(func() {
+	b.async(&r.out, func() {
 		b.mu.Lock()
 		existing := slices.Clone(r.deliveries)
 		b.mu.Unlock()
@@ -340,7 +364,7 @@ func (b *Broker) runDelivery(v RunView, event string) driver.Delivery {
 
 // notify sends a run's start to every immediate route of its principal.
 func (b *Broker) notify(r *run, event string, d driver.Delivery) {
-	r.out.do(func() {
+	b.async(&r.out, func() {
 		for _, rt := range b.routes(r.Principal, event, "", d.Urgency) {
 			b.deliverRun(r, rt.Driver, d)
 		}
@@ -354,6 +378,7 @@ func (b *Broker) deliverRun(r *run, name string, d driver.Delivery) {
 	}
 	b.mu.Lock()
 	r.deliveries = append(r.deliveries, delivery{driver: name, ref: ref})
+	b.saveRun(r)
 	b.mu.Unlock()
 }
 
@@ -429,17 +454,18 @@ func (b *Broker) Ask(ctx context.Context, sessionID string, req AskRequest) (Que
 			Surface: req.Surface, Default: req.Default, Urgency: normUrgency(req.Urgency),
 			Sensitive: req.Sensitive, Created: now, Expires: now.Add(req.Timeout), Status: StatusPending,
 		},
-		done: make(chan struct{}),
+		done:      make(chan struct{}),
+		onTimeout: req.OnTimeout,
 	}
-	onTimeout := req.OnTimeout
-	q.timers = append(q.timers, time.AfterFunc(req.Timeout, func() { b.expire(q.ID, onTimeout) }))
+	q.timers = append(q.timers, time.AfterFunc(req.Timeout, func() { b.expire(q.ID) }))
 	b.questions[q.ID] = q
+	b.saveQuestion(q)
 	view := q.QuestionView
 	b.mu.Unlock()
 
 	b.publish(view.Principal, Event{Type: EvQuestionAsked, Question: &view})
 	d := b.askDelivery(view)
-	q.out.do(func() {
+	b.async(&q.out, func() {
 		for _, rt := range b.routes(view.Principal, driver.EventAsk, "", view.Urgency) {
 			b.deliverAsk(q, rt.Driver, d)
 		}
@@ -529,6 +555,7 @@ func (b *Broker) deliverAsk(q *question, name string, d driver.Delivery) {
 	}
 	b.mu.Lock()
 	q.deliveries = append(q.deliveries, delivery{driver: name, ref: ref})
+	b.saveQuestion(q)
 	b.mu.Unlock()
 }
 
@@ -541,7 +568,7 @@ func (b *Broker) escalate(q *question, name string) {
 		return
 	}
 	d := b.askDelivery(view)
-	q.out.do(func() { b.deliverAsk(q, name, d) })
+	b.async(&q.out, func() { b.deliverAsk(q, name, d) })
 }
 
 // Await waits up to wait for question id to settle and returns it, settled
@@ -630,9 +657,13 @@ func (b *Broker) AnswerFromDriver(ctx context.Context, name string, a driver.Ans
 	return b.Answer(ctx, a.QuestionID, u.ID, name, a.Value)
 }
 
-func (b *Broker) expire(id, onTimeout string) {
+func (b *Broker) expire(id string) {
 	b.mu.Lock()
 	q, ok := b.questions[id]
+	var onTimeout string
+	if ok {
+		onTimeout = q.onTimeout
+	}
 	b.mu.Unlock()
 	if !ok {
 		return
@@ -652,11 +683,13 @@ func (b *Broker) settle(q *question, status string, a *Answer) (QuestionView, er
 		b.mu.Unlock()
 		return view, fmt.Errorf("%w: question %s is %s", ErrSettled, q.ID, view.Status)
 	}
-	q.Status, q.Answer = status, a
+	now := b.now()
+	q.Status, q.Answer, q.Settled = status, a, &now
 	for _, t := range q.timers {
 		t.Stop()
 	}
 	close(q.done)
+	b.saveQuestion(q)
 	view := q.QuestionView
 	b.mu.Unlock()
 
@@ -668,7 +701,7 @@ func (b *Broker) settle(q *question, status string, a *Answer) (QuestionView, er
 			c.Outcome = driver.OutcomeExpired
 		}
 	}
-	q.out.do(func() {
+	b.async(&q.out, func() {
 		b.mu.Lock()
 		dels := slices.Clone(q.deliveries)
 		b.mu.Unlock()
@@ -787,6 +820,16 @@ func newID(prefix string) string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return prefix + "_" + hex.EncodeToString(b[:])
+}
+
+// async runs f on s and counts it as in flight until it is done, so Close
+// can let deliveries finish and record their refs.
+func (b *Broker) async(s *serial, f func()) {
+	b.inflight.Add(1)
+	s.do(func() {
+		defer b.inflight.Add(-1)
+		f()
+	})
 }
 
 // serial runs functions one after another in the background, in the order

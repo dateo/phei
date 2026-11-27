@@ -8,11 +8,19 @@ public_url: http://127.0.0.1:7777
 # start (links then die with the process).
 secret: change-me
 # phei-driver-<name> binaries; watched and hot-reloaded.
+# Relative paths are relative to this file.
 plugin_dir: ./plugins
+# Open questions and runs survive restarts in this bbolt file.
+state_file: ./phei.db
 
 defaults:
   ask_timeout: 24h
   progress_interval: 2s
+  # answered questions and ended runs are dropped after this
+  retention: 168h
+  # after a restart, active runs whose agent does not report within this
+  # are marked abandoned
+  run_grace: 10m
 
 users:
   - id: alice

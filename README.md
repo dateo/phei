@@ -71,9 +71,21 @@ either answers with the agent's `default` or reports `expired`.
   teams").
 - When a session ends, its active runs become `abandoned`. Its open questions
   stay open until they time out.
+- **Restarts lose nothing** when `state_file` is set. Open questions, runs,
+  answers and the messages already sent on each channel are kept in a bbolt
+  file. After a restart:
+  - questions get their timeouts and pending escalations back, and whatever
+    came due meanwhile happens at once;
+  - a reconnecting agent continues its runs and awaits its questions by id;
+  - active runs whose agent does not report within `run_grace` become
+    `abandoned`.
+
+  Answered questions and ended runs are dropped after `retention`.
 - **Over stdio** (`phei serve --stdio --user alice`) there is one session. phei
   also serves the inbox on `listen` if that port is free. If another phei holds
-  the port, answers must come through a channel.
+  the port, answers must come through a channel. The same goes for the state
+  file: only one phei can hold it, and a second stdio phei keeps its state in
+  memory. For several agents, run one `phei serve`.
 
 ## Channels
 
@@ -212,11 +224,11 @@ Early. Working:
 - the MCP tools over HTTP and stdio
 - the web inbox with live updates and signed answer links
 - the terminal inbox (`phei tui`) with A2UI surfaces
+- persistence in bbolt, including timeouts, escalations and runs across restarts
 - the plugin host with hot reload, and the echo example
 
 Next:
 
-- persistence (pending questions do not survive a restart yet)
 - the channel drivers listed above
 - plugin signature checks
 

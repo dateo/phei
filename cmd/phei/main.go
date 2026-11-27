@@ -26,6 +26,7 @@ import (
 	"gitlab.autonubil.net/czeumer/phei/internal/drivers"
 	"gitlab.autonubil.net/czeumer/phei/internal/mcpserver"
 	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
+	"gitlab.autonubil.net/czeumer/phei/internal/store"
 	"gitlab.autonubil.net/czeumer/phei/internal/tui"
 	"gitlab.autonubil.net/czeumer/phei/internal/web"
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
@@ -149,6 +150,10 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
 	if err := host.Start(ctx); err != nil {
 		return fmt.Errorf("plugins: %w", err)
 	}
+	if err := restore(b, cfg, stdio, log); err != nil {
+		return err
+	}
+	defer b.Close()
 
 	mcpSrv := mcpserver.New(b, version, user)
 	shared := mcpSrv.MCP()
@@ -184,4 +189,26 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
 	case err := <-errc:
 		return err
 	}
+}
+
+// restore attaches the state file. A stdio phei whose state file is held by
+// another phei still serves its session, from memory.
+func restore(b *broker.Broker, cfg *config.Config, stdio bool, log *slog.Logger) error {
+	if cfg.StateFile == "" {
+		log.Warn("no state_file: open questions and runs are lost on restart")
+		return nil
+	}
+	st, err := store.Open(cfg.StateFile)
+	if stdio && errors.Is(err, store.ErrLocked) {
+		log.Warn("state kept in memory only: another phei holds the state file (run one `phei serve` for several agents)", "file", cfg.StateFile)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := b.Restore(st); err != nil {
+		st.Close()
+		return err
+	}
+	return nil
 }
