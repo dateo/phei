@@ -155,8 +155,9 @@ Available:
 | `outlook` | `microsoft` | Actionable Messages through Microsoft Graph: the same card in Outlook, plus an HTML body with the answer link for other clients |
 | `rocketchat` | `rocketchat` | DMs from a bot user, edited in place; people answer by replying (yes/no, an option's number, text, `field: value` lines), which phei reads against the question |
 | `slack` | `slack` | DMs from the phei app over Socket Mode: buttons, a select menu, or a form in a modal; replies in the thread work too; edited in place |
+| `mail` | `mail` | SMTP out; people answer by replying (or with one-click `mailto:` buttons), read over IMAP IDLE and matched to the question by a tag signed for the recipient |
 
-Setup: [docs/microsoft.md](docs/microsoft.md), [docs/rocketchat.md](docs/rocketchat.md), [docs/slack.md](docs/slack.md).
+Setup: [docs/microsoft.md](docs/microsoft.md), [docs/rocketchat.md](docs/rocketchat.md), [docs/slack.md](docs/slack.md), [docs/mail.md](docs/mail.md).
 
 Channels without buttons hand phei what the person typed, and phei reads it
 against the question (`driver.ParseTextAnswer`), so every such driver answers
@@ -166,7 +167,6 @@ Planned:
 
 | Driver | How |
 |---|---|
-| `mail` | SMTP out, IMAP IDLE in; replies matched by a token in the address |
 | `signal` | `signal-cli` in JSON-RPC daemon mode with its own number |
 | `whatsapp` | WhatsApp Business Cloud API. Outside the 24-hour window only approved templates can be sent, and interactive replies allow at most 3 buttons or a 10-row list |
 
@@ -286,6 +286,7 @@ Early. Working:
 - Teams and Outlook (`phei-driver-microsoft`), tested against a simulated Microsoft so far
 - Rocket.Chat (`phei-driver-rocketchat`), tested against a simulated Rocket.Chat so far
 - Slack (`phei-driver-slack`), tested against a simulated Slack so far
+- mail (`phei-driver-mail`), tested against local SMTP and IMAP servers so far
 
 Next:
 
