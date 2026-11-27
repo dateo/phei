@@ -29,6 +29,7 @@ import (
 	"gitlab.autonubil.net/czeumer/phei/internal/broker"
 	"gitlab.autonubil.net/czeumer/phei/internal/config"
 	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
+	"gitlab.autonubil.net/czeumer/phei/internal/settings"
 	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
@@ -40,13 +41,14 @@ const cookieName = "phei"
 
 // Server is the HTTP server.
 type Server struct {
-	cfg    *config.Config
-	b      *broker.Broker
-	host   *plugins.Host
-	tokens *tokens.Manager
-	log    *slog.Logger
-	secret []byte
-	oidc   *oidcLogin // nil without oidc in the config
+	cfg      *config.Config
+	b        *broker.Broker
+	host     *plugins.Host
+	tokens   *tokens.Manager
+	settings *settings.Manager // nil: everyone has the defaults
+	log      *slog.Logger
+	secret   []byte
+	oidc     *oidcLogin // nil without oidc in the config
 }
 
 // New returns a server. The secret comes from the config, or is random.
@@ -65,6 +67,9 @@ func New(cfg *config.Config, host *plugins.Host, tok *tokens.Manager, log *slog.
 	return s
 }
 
+// SetSettings wires the users' settings.
+func (s *Server) SetSettings(m *settings.Manager) { s.settings = m }
+
 // SetBroker wires the broker (it needs Link, so it is built after the server).
 func (s *Server) SetBroker(b *broker.Broker) { s.b = b }
 
@@ -81,6 +86,7 @@ func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler
 	mux.HandleFunc("GET /api/tokens", s.authed(s.listTokens))
 	mux.HandleFunc("POST /api/tokens", s.authed(s.createToken))
 	mux.HandleFunc("DELETE /api/tokens/{id}", s.authed(s.revokeToken))
+	mux.HandleFunc("PUT /api/settings", s.authed(s.putSettings))
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.HandleFunc("GET /api/me", s.authed(s.me))
@@ -227,7 +233,34 @@ func (s *Server) logout(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) me(w http.ResponseWriter, _ *http.Request, p string) {
 	u := s.cfg.User(p)
-	writeJSON(w, map[string]string{"id": u.ID, "name": u.Name})
+	writeJSON(w, map[string]any{"id": u.ID, "name": u.Name, "question_mode": s.settings.Get(p).QuestionMode})
+}
+
+// putSettings changes the user's own settings.
+func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, p string) {
+	if s.settings == nil {
+		writeErr(w, http.StatusNotImplemented, "settings are not available on this server")
+		return
+	}
+	var in struct {
+		QuestionMode string `json:"question_mode"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "send {\"question_mode\": \"mirror\" | \"phei\" | \"local\"}")
+		return
+	}
+	st, err := s.settings.SetQuestionMode(p, in.QuestionMode)
+	if errors.Is(err, settings.ErrInvalid) {
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err != nil {
+		s.log.Error("settings not saved", "user", p, "err", err)
+		writeErr(w, http.StatusInternalServerError, "the settings could not be saved")
+		return
+	}
+	s.log.Info("settings changed", "user", p, "question_mode", st.QuestionMode)
+	writeJSON(w, st)
 }
 
 func (s *Server) inbox(w http.ResponseWriter, _ *http.Request, p string) {

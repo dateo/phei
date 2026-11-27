@@ -92,7 +92,7 @@ func TestThroughPhei(t *testing.T) {
 	if _, info, _ := host.Get("outlook"); info.Capabilities.EditInPlace || info.Capabilities.Secure {
 		t.Fatal("outlook can neither edit mail nor keep secrets")
 	}
-	m := mcpserver.New(b, "test", "").MCP()
+	m := mcpserver.New(b, "test", "", nil).MCP()
 	srv := httptest.NewServer(ws.Handler(func(*http.Request) *mcp.Server { return m }))
 	t.Cleanup(srv.Close)
 

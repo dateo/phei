@@ -33,7 +33,7 @@
 </head>
 <body>
 <main>
-  <header><nav><h1>phei</h1><a href="#" id="nav-inbox" hidden>Inbox</a><a href="#tokens" id="nav-tokens" hidden>Tokens</a></nav><span class="meta" id="who"></span></header>
+  <header><nav><h1>phei</h1><a href="#" id="nav-inbox" hidden>Inbox</a><a href="#settings" id="nav-tokens" hidden>Settings</a></nav><span class="meta" id="who"></span></header>
   <div id="app"></div>
 </main>
 <script>
@@ -70,8 +70,23 @@ const fmtDate = t => t ? new Date(t).toLocaleDateString(undefined, { year:'numer
 
 // The tokens page: a user's own access tokens for agents, the TUI and scripts.
 async function renderTokens(created) {
-  const list = await api('/api/tokens');
-  app.innerHTML = `<h2>New token</h2><div class="card" id="newtok"></div><h2>Your tokens</h2><div id="toks"></div>`;
+  const [list, me] = await Promise.all([api('/api/tokens'), api('/api/me')]);
+  app.innerHTML = `<h2>How your agents ask you</h2><div class="card" id="qmode"></div>
+    <h2>New token</h2><div class="card" id="newtok"></div><h2>Your tokens</h2><div id="toks"></div>`;
+  const modes = [
+    ['mirror', 'Both', 'Agents ask in their own window and through phei; the first answer wins.'],
+    ['phei', 'Only phei', 'Agents ask only through phei, wherever you are; for work nobody watches locally.'],
+    ['local', 'Only the agent', 'Agents ask in their own window; phei gets their progress reports.'],
+  ];
+  const qm = document.getElementById('qmode');
+  qm.innerHTML = modes.map(([v, title, text]) => `<label style="display:flex;gap:8px;align-items:flex-start;color:var(--fg);font-size:15px">
+      <input type="radio" name="qm" value="${v}" style="width:auto;margin-top:4px" ${me.question_mode === v ? 'checked' : ''}>
+      <span><strong>${title}</strong><br><span class="meta">${text}</span></span></label>`).join('') +
+    `<div class="meta" style="margin-top:8px">Applies to agent sessions started after a change.</div><div class="err" id="qe"></div>`;
+  qm.querySelectorAll('input[name=qm]').forEach(r => r.onchange = async () => {
+    try { await api('/api/settings', { method:'PUT', body: JSON.stringify({ question_mode: r.value }) }); document.getElementById('qe').textContent = ''; }
+    catch (e) { document.getElementById('qe').textContent = e.message; }
+  });
   const box = document.getElementById('newtok');
   if (created) {
     const mcp = `claude mcp add --transport http phei ${created.url}/mcp \\\n  --header "Authorization: Bearer ${created.token}"`;
@@ -114,7 +129,7 @@ async function renderTokens(created) {
 }
 
 function route() {
-  const tokens = location.hash === '#tokens';
+  const tokens = location.hash === '#tokens' || location.hash === '#settings';
   document.getElementById('nav-inbox').classList.toggle('on', !tokens);
   document.getElementById('nav-tokens').classList.toggle('on', tokens);
   return tokens ? renderTokens() : renderInbox();
@@ -174,7 +189,7 @@ function runCard(r) {
 // Progress events only redraw the work list, so a half-typed answer survives.
 async function renderInbox(part = 'all') {
   const { questions, runs } = await api('/api/inbox');
-  if (location.hash === '#tokens') return;
+  if (location.hash === '#tokens' || location.hash === '#settings') return;
   if (part === 'all') {
     app.innerHTML = '<h2>Questions</h2><div id="qs"></div><h2>Work</h2><div id="rs"></div><div class="row" style="margin-top:24px"><button id="out">Log out</button></div>';
     document.getElementById('out').onclick = () => api('/api/logout', { method:'POST' }).then(loginForm);

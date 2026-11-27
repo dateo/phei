@@ -67,8 +67,14 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 
 // Me is the user the token belongs to.
 type Me struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	QuestionMode string `json:"question_mode"`
+}
+
+// SetQuestionMode changes how the user's agents ask them.
+func (c *Client) SetQuestionMode(ctx context.Context, mode string) error {
+	return c.do(ctx, http.MethodPut, "/api/settings", map[string]string{"question_mode": mode}, nil)
 }
 
 func (c *Client) Me(ctx context.Context) (Me, error) {
