@@ -30,6 +30,30 @@ defused.
 
 ## Setup
 
+0. **Find the homeserver.** Users often only know the Element address, e.g.
+   `https://chat.example.org`. The homeserver, which is what phei talks to, can live elsewhere.
+   Element's `config.json` names it, and so does the server's `.well-known`:
+
+   ```sh
+   curl -s https://chat.example.org/config.json | jq '.default_server_config'
+   curl -s https://example.org/.well-known/matrix/client
+   ```
+
+   For example, `"base_url": "https://matrix.example.org", "server_name": "example.org"` means
+   `homeserver: https://matrix.example.org`, with Matrix IDs like `@phei:example.org`. Matrix IDs
+   use the **server name**, which can differ from the homeserver's host name.
+
+   Then check how people log in there:
+
+   ```sh
+   curl -s https://matrix.example.org/_matrix/client/v3/login | jq '[.flows[].type]'
+   curl -s https://matrix.example.org/_matrix/client/v1/auth_metadata | jq .issuer
+   ```
+
+   If `m.login.password` is missing and `auth_metadata` names an issuer, the server delegates
+   login to MAS (the Matrix Authentication Service) or another OIDC provider. Follow
+   [Homeservers with MAS](#homeservers-with-mas-sso-only) for steps 1 and 2.
+
 1. **A bot account** on your homeserver, e.g. `@phei:example.org`. On Synapse:
 
    ```sh
@@ -74,8 +98,68 @@ defused.
    CGO_ENABLED=1 go build -tags goolm -o plugins/phei-driver-matrix ./cmd/phei-driver-matrix   # with
    ```
 
+5. **Secrets, and starting phei.** `phei serve` takes the bot's token, password and pickle key
+   only from its environment; it doesn't read `.env` for drivers. Keep them in a file only you
+   can read, outside the repository:
+
+   ```sh
+   mkdir -p ~/.local/state/phei && chmod 700 ~/.local/state/phei
+   umask 077; cat > ~/.local/state/phei/matrix.env <<EOF
+   PHEI_MATRIX_TOKEN=<the bot's access token>
+   PHEI_MATRIX_PICKLE_KEY=$(openssl rand -hex 32)
+   EOF
+   ```
+
+   Generate the pickle key once and keep it: it unlocks the store. Then start phei with the
+   file loaded. phei reloads plugin binaries by itself, but it reads `phei.yaml` only at
+   startup, so a changed config needs a restart:
+
+   ```sh
+   set -a; . ~/.local/state/phei/matrix.env; set +a
+   phei serve
+   ```
+
 phei then logs `plugin loaded plugin=matrix`. An answer counts only when it comes from the
-Matrix ID configured as the user's `matrix` address.
+Matrix ID configured as the user's `matrix` address. Check each person's ID in Element under
+*Settings → Account* (`@name:server-name`); a wrong one makes phei refuse their answers. On the
+first question, the bot invites the person to a DM; they accept it, then answer there.
+
+## Homeservers with MAS (SSO only)
+
+Servers that delegate login to MAS offer only `m.login.sso` and `m.login.token`, and usually
+have open registration off. The bot can't log in with a password there, so it uses an
+**access token**, and the account and token come from MAS's admin CLI. Someone with access to
+MAS runs:
+
+```sh
+mas-cli manage register-user phei                       # creates @phei:<server name>
+mas-cli manage issue-compatibility-token phei PHEIBOT   # prints an access token for device PHEIBOT
+```
+
+Give the token a fixed device ID, as above. With encryption, the bot's keys belong to that
+device, and they live in the plugin's store. If the store is lost, issue a token for a new
+device ID.
+
+The config is the usual one with `access_token_env` instead of `password_env`:
+
+```yaml
+drivers:
+  matrix:
+    homeserver: https://matrix.example.org
+    user_id: "@phei:example.org"
+    access_token_env: PHEI_MATRIX_TOKEN
+    encryption:
+      store: /home/you/.local/state/phei/matrix.db
+      pickle_key_env: PHEI_MATRIX_PICKLE_KEY
+```
+
+**Cross-signing without a password.** On its first start the bot sets up cross-signing. Synapse
+accepts an account's *first* cross-signing keys without re-authentication, so this normally
+works with a token alone, and the bot writes the recovery key next to its store. If the account
+already has keys, for example after the store was lost, give the bot that recovery key
+(`recovery_key_env`). The bot never replaces existing cross-signing keys, because that would
+undo everyone's verification of it. Without the recovery key, encryption still works, but the
+bot's device shows as unverified.
 
 ## Encryption
 
@@ -110,9 +194,8 @@ drivers:
   (mode 0600). People's clients then show the bot's device as verified by its owner rather
   than as an unknown device. If the account already has cross-signing keys, for example after
   the store was lost, give the bot that recovery key (`recovery_key` or `recovery_key_env`).
-  With an access token and no password, the bot can set up cross-signing only if the
-  homeserver allows that without re-authentication. Otherwise encryption still works, but the
-  bot's device stays unverified.
+  With an access token and no password, see
+  [cross-signing without a password](#homeservers-with-mas-sso-only).
 - **Who gets the keys.** `share_keys_with: all` (the default) shares message keys with every
   device of the person. `cross-signed` shares them only with devices the person verified
   themselves, which stops a device someone added to their account from reading along. Their
@@ -121,6 +204,9 @@ drivers:
   for an answer that never arrived.
 - The bot keeps its sync position in the store, so after a restart it also handles answers
   sent while it was down. Without encryption it starts from the present.
+- **Back up three things together:** the store (`matrix.db`), its `matrix.db.recovery-key`, and
+  the pickle key (e.g. in `matrix.env`). The store alone is useless without the pickle key, and
+  without the recovery key a new device can't be verified again.
 
 The channel counts as **secure** only with encryption: then questions an agent marks sensitive
 are sent in full. Without encryption the homeserver keeps messages in plain text, and
