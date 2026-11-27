@@ -66,6 +66,12 @@ drivers:
     prefix: "[phei] "
   # Teams and Outlook, see docs/microsoft.md. Users need
   # addresses.teams (Entra object id) and addresses.outlook (mailbox).
+  # Rocket.Chat, see docs/rocketchat.md. Users need addresses.rocketchat
+  # (their username).
+  # rocketchat:
+  #   server_url: https://chat.example.com
+  #   user_id: <the bot user's id>
+  #   token_env: PHEI_ROCKETCHAT_TOKEN
   # microsoft:
   #   tenant_id: 00000000-0000-0000-0000-000000000000
   #   app_id: 00000000-0000-0000-0000-000000000000
