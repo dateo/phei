@@ -158,18 +158,13 @@ Available:
 | `slack` | `slack` | DMs from the phei app over Socket Mode: buttons, a select menu, or a form in a modal; replies in the thread work too; edited in place |
 | `mail` | `mail` | SMTP out; people answer by replying (or with one-click `mailto:` buttons), read over IMAP IDLE and matched to the question by a tag signed for the recipient |
 | `signal` | `signal` | Messages from phei's own number through the `signal-cli` daemon, edited in place within Signal's limits; people answer by replying (quoting the question when several are open) or with 👍 / 👎 |
+| `whatsapp` | `whatsapp` | Messages from phei's business number through the WhatsApp Cloud API: reply buttons or a list for choices, replies for the rest; outside WhatsApp's 24-hour window an approved template goes first and the question follows when the person writes back |
 
-Setup: [docs/matrix.md](docs/matrix.md), [docs/microsoft.md](docs/microsoft.md), [docs/rocketchat.md](docs/rocketchat.md), [docs/slack.md](docs/slack.md), [docs/mail.md](docs/mail.md), [docs/signal.md](docs/signal.md).
+Setup: [docs/matrix.md](docs/matrix.md), [docs/microsoft.md](docs/microsoft.md), [docs/rocketchat.md](docs/rocketchat.md), [docs/slack.md](docs/slack.md), [docs/mail.md](docs/mail.md), [docs/signal.md](docs/signal.md), [docs/whatsapp.md](docs/whatsapp.md).
 
 Channels without buttons hand phei what the person typed, and phei reads it
 against the question (`driver.ParseTextAnswer`), so every such driver answers
 the same way.
-
-Planned:
-
-| Driver | How |
-|---|---|
-| `whatsapp` | WhatsApp Business Cloud API. Outside the 24-hour window only approved templates can be sent, and interactive replies allow at most 3 buttons or a 10-row list |
 
 SMS is left out for now.
 
@@ -407,10 +402,11 @@ Early. Working:
 - Slack (`phei-driver-slack`), tested against a simulated Slack so far
 - mail (`phei-driver-mail`), tested against local SMTP and IMAP servers so far
 - Signal (`phei-driver-signal`), tested against a simulated signal-cli so far
+- WhatsApp (`phei-driver-whatsapp`), tested against a simulated Cloud API so far
 
 Next:
 
-- the channel drivers listed above
+- running the channel drivers against the real services
 - plugin signature checks
 
 ## License

@@ -87,6 +87,15 @@ drivers:
   # signal:
   #   url: http://127.0.0.1:8080
   #   account: "+4915100000000"
+  # WhatsApp through the Cloud API, see docs/whatsapp.md. Needs public_url
+  # for the webhook. Users need addresses.whatsapp (their number, quoted).
+  # whatsapp:
+  #   phone_number_id: "123456789012345"
+  #   access_token_env: PHEI_WHATSAPP_TOKEN
+  #   app_secret_env: PHEI_WHATSAPP_APP_SECRET
+  #   verify_token_env: PHEI_WHATSAPP_VERIFY_TOKEN
+  #   template:
+  #     name: phei_notification
   # Rocket.Chat, see docs/rocketchat.md. Users need addresses.rocketchat
   # (their username).
   # rocketchat:
