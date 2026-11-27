@@ -460,9 +460,13 @@ func checkAsk(req *AskRequest) error {
 	}
 	switch req.Kind {
 	case "":
-		req.Kind = driver.KindText
-		if len(req.Options) > 0 {
+		switch {
+		case len(req.Surface) > 0:
+			req.Kind = driver.KindForm
+		case len(req.Options) > 0:
 			req.Kind = driver.KindChoice
+		default:
+			req.Kind = driver.KindText
 		}
 	case driver.KindConfirm, driver.KindText, driver.KindForm:
 	case driver.KindChoice:

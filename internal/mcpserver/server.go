@@ -172,7 +172,7 @@ type AskIn struct {
 	Kind           string     `json:"kind,omitempty" jsonschema:"confirm, choice, text (default) or form"`
 	Options        []OptionIn `json:"options,omitempty" jsonschema:"for choice"`
 	Schema         any        `json:"schema,omitempty" jsonschema:"for form: a flat JSON Schema object of the fields"`
-	Surface        any        `json:"surface,omitempty" jsonschema:"optional A2UI v1.0 messages to render the question richly"`
+	Surface        any        `json:"surface,omitempty" jsonschema:"optional A2UI v0.9 messages (an array) to render a form question richly; its answer is {action, values} from the button pressed"`
 	Default        any        `json:"default,omitempty" jsonschema:"the answer to assume on timeout"`
 	TimeoutSeconds int        `json:"timeout_seconds,omitempty" jsonschema:"how long the question stays open; default from the server"`
 	OnTimeout      string     `json:"on_timeout,omitempty" jsonschema:"default (use the default) or fail; default when a default is given"`

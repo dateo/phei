@@ -113,10 +113,29 @@ SMS is left out for now.
 
 ### A2UI
 
-A question can carry an [A2UI](https://a2ui.org) v1.0 surface: tables, forms,
-choice pickers. Each driver renders what it can (Adaptive Cards for Teams and
-Outlook, Block Kit for Slack, the TUI natively) and degrades the rest to the
-plain question plus the answer link.
+A `form` question can carry an [A2UI](https://a2ui.org) surface: an array of
+A2UI **v0.9** messages, the version the terminal renderer speaks. Its answer is
+`{"action": <the event of the button pressed>, "values": {<field id>: …}}`.
+Each driver renders what it can (Adaptive Cards for Teams and Outlook, Block
+Kit for Slack, the TUI natively) and degrades the rest to the plain question
+plus the answer link.
+
+### The terminal
+
+`phei tui` is the inbox in a terminal. It lists open questions and running
+work, updates live, and answers questions in place:
+
+```sh
+PHEI_TOKEN=<token> phei tui --url http://127.0.0.1:7777
+```
+
+Every question is drawn as an A2UI surface by
+[a2tea](https://github.com/joestump-agent/a2tea) (A2UI → Bubble Tea). phei
+builds that surface itself for the plain kinds: Yes/No buttons, option buttons
+(or a picker for many options), a text field, or fields from the form's JSON
+Schema. An agent's own v0.9 surface is shown as sent. A surface the renderer
+cannot draw, such as A2UI v1.0, falls back to the plain form with a note.
+a2tea is used in `internal/tui/render.go` only, so it can be swapped out.
 
 ### Writing a driver
 
@@ -163,8 +182,9 @@ cp phei.example.yaml phei.yaml   # put the hash under your user
 ./phei serve
 ```
 
-Open `http://127.0.0.1:7777` and log in with the token. Then point an agent at
-it, for example Claude Code:
+Open `http://127.0.0.1:7777` and log in with the token, or run
+`PHEI_TOKEN=<token> ./phei tui`. Then point an agent at it, for example Claude
+Code:
 
 ```sh
 claude mcp add --transport http phei http://127.0.0.1:7777/mcp \
@@ -191,11 +211,11 @@ Early. Working:
 - the broker (multi-session, multi-user, routing, escalation, timeouts, first answer wins)
 - the MCP tools over HTTP and stdio
 - the web inbox with live updates and signed answer links
+- the terminal inbox (`phei tui`) with A2UI surfaces
 - the plugin host with hot reload, and the echo example
 
 Next:
 
-- the TUI (bubbletea)
 - persistence (pending questions do not survive a restart yet)
 - the channel drivers listed above
 - plugin signature checks

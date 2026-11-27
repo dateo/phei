@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"gitlab.autonubil.net/czeumer/phei/internal/drivers"
 	"gitlab.autonubil.net/czeumer/phei/internal/mcpserver"
 	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
+	"gitlab.autonubil.net/czeumer/phei/internal/tui"
 	"gitlab.autonubil.net/czeumer/phei/internal/web"
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
@@ -33,10 +35,36 @@ var version = "dev"
 
 func main() {
 	root := &cobra.Command{Use: "phei", Short: "Lets agents report progress to and ask questions of their humans", SilenceUsage: true}
-	root.AddCommand(serveCmd(), tokenCmd(), versionCmd())
+	root.AddCommand(serveCmd(), tuiCmd(), tokenCmd(), versionCmd())
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}
+}
+
+func tuiCmd() *cobra.Command {
+	var url, tokenFile string
+	cmd := &cobra.Command{
+		Use:   "tui",
+		Short: "Answer questions and follow your agents in the terminal",
+		Long:  "Connects to a phei server as the user of the token in $PHEI_TOKEN or --token-file.",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			token := os.Getenv("PHEI_TOKEN")
+			if tokenFile != "" {
+				b, err := os.ReadFile(tokenFile)
+				if err != nil {
+					return err
+				}
+				token = strings.TrimSpace(string(b))
+			}
+			if token == "" {
+				return errors.New("set PHEI_TOKEN or pass --token-file")
+			}
+			return tui.Run(cmd.Context(), url, token)
+		},
+	}
+	cmd.Flags().StringVar(&url, "url", "http://127.0.0.1:7777", "the phei server")
+	cmd.Flags().StringVar(&tokenFile, "token-file", "", "file holding your access token")
+	return cmd
 }
 
 func versionCmd() *cobra.Command {
