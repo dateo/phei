@@ -136,6 +136,27 @@ mas-cli manage register-user phei                       # creates @phei:<server 
 mas-cli manage issue-compatibility-token phei PHEIBOT   # prints an access token for device PHEIBOT
 ```
 
+`register-user` asks for confirmation unless given `-y`. No password is needed, because the bot
+uses the token. The bot needs no admin rights, so don't add
+`--yes-i-want-to-grant-synapse-admin-privileges`.
+
+**With the Element Server Suite Helm chart** (`matrix-stack`), `mas-cli` isn't installed
+anywhere on your machine. It ships in the MAS container, so run it there. With the release
+called `ess` in namespace `ess`:
+
+```sh
+K="kubectl -n ess exec deploy/ess-matrix-authentication-service -c matrix-authentication-service --"
+$K mas-cli manage register-user -y -d phei phei
+$K mas-cli manage issue-compatibility-token phei PHEIBOT
+```
+
+To see that the token works and belongs to the right device:
+
+```sh
+curl -s -H "Authorization: Bearer $PHEI_MATRIX_TOKEN" \
+  https://matrix.example.org/_matrix/client/v3/account/whoami   # {"user_id":"@phei:…","device_id":"PHEIBOT"}
+```
+
 Give the token a fixed device ID, as above. With encryption, the bot's keys belong to that
 device, and they live in the plugin's store. If the store is lost, issue a token for a new
 device ID.
