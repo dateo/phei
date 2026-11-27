@@ -229,6 +229,41 @@ A driver that takes callbacks **must verify them** (Teams' bearer JWT, Slack's
 signing secret, …). phei trusts the identity a driver reports, and then only if
 it matches a configured address.
 
+### Signed plugins
+
+A plugin runs with phei's rights and sees every question it carries, so phei
+can require plugins to be signed with [minisign](https://jedisct1.github.io/minisign/):
+
+```sh
+minisign -G -p phei-plugins.pub -s phei-plugins.key      # once
+minisign -S -s phei-plugins.key -m plugins/phei-driver-slack
+```
+
+The second command writes `phei-driver-slack.minisig` next to the binary. List the
+keys phei trusts:
+
+```yaml
+plugin_keys:
+  - phei-plugins.pub          # a .pub file, relative to the config
+  - RWQf6LRCGA9i53mlYecO4…    # or the key itself
+```
+
+With `plugin_keys` set, phei starts only plugins whose signature checks out
+against one of the keys. A binary without a signature, signed by another key, or
+changed after signing is not started. On a hot reload the running generation
+then stays. The log names the key and the signature's trusted comment
+(`signed="5EAADF5E5A499D3D (timestamp:… file:phei-driver-slack)"`). Copy the
+binary first and the `.minisig` after it: the signature arriving is enough to
+start the plugin. To check a signature by hand, use
+`minisign -V -p phei-plugins.pub -m plugins/phei-driver-slack`.
+
+phei checks the bytes it reads and starts exactly those, from a copy in a private
+directory, so a binary swapped in after the check is not run. That directory is
+a fresh temporary one, or `plugin_exec_dir` where `/tmp` is mounted `noexec`.
+
+Without `plugin_keys`, plugins start unsigned and phei warns about it once at
+startup.
+
 ## Quick start
 
 ```sh
@@ -277,7 +312,7 @@ Early. Working:
 - the terminal inbox (`phei tui`) with A2UI surfaces
 - persistence in bbolt, including timeouts, escalations and runs across restarts
 - OIDC login for the web inbox, and tokens users make and revoke themselves
-- the plugin host with hot reload, and the echo example
+- the plugin host with hot reload and minisign signature checks, and the echo example
 - Teams and Outlook (`phei-driver-microsoft`), tested against a simulated Microsoft so far
 - Rocket.Chat (`phei-driver-rocketchat`), tested against a simulated Rocket.Chat so far
 - Slack (`phei-driver-slack`), tested against a simulated Slack so far
@@ -288,7 +323,6 @@ Early. Working:
 Next:
 
 - running the channel drivers against the real services
-- plugin signature checks
 
 ## License
 

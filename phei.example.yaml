@@ -10,6 +10,10 @@ secret: change-me
 # phei-driver-<name> binaries; watched and hot-reloaded.
 # Relative paths are relative to this file.
 plugin_dir: ./plugins
+# Start only plugins signed with one of these minisign keys (a .pub file
+# or the key itself); see "Signed plugins" in the README.
+# plugin_keys:
+#   - phei-plugins.pub
 # Open questions and runs survive restarts in this bbolt file.
 state_file: ./phei.db
 

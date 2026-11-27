@@ -29,6 +29,13 @@ type Config struct {
 	Secret string `yaml:"secret"`
 	// PluginDir holds phei-driver-<name> binaries; it is watched for changes.
 	PluginDir string `yaml:"plugin_dir"`
+	// PluginKeys are the minisign public keys plugins must be signed with,
+	// in a <binary>.minisig next to each: a key itself (the RW… line) or
+	// the path to a .pub file. Without any, plugins load unsigned.
+	PluginKeys []string `yaml:"plugin_keys"`
+	// PluginExecDir is where phei puts the checked copy of a plugin it
+	// starts; empty means a private temporary directory.
+	PluginExecDir string `yaml:"plugin_exec_dir"`
 	// StateFile is the bbolt database runs and questions are kept in across
 	// restarts. Empty keeps them in memory only.
 	StateFile string   `yaml:"state_file"`
@@ -110,7 +117,14 @@ func Load(path string) (*Config, error) {
 	// Paths in the file are relative to it, not to wherever phei was
 	// started from (an agent starts a stdio phei anywhere).
 	dir := filepath.Dir(path)
-	for _, p := range []*string{&c.StateFile, &c.PluginDir} {
+	paths := []*string{&c.StateFile, &c.PluginDir, &c.PluginExecDir}
+	for i, k := range c.PluginKeys {
+		// A minisign key in base64 starts with "RW"; else it is a file.
+		if !strings.HasPrefix(k, "RW") && !strings.Contains(k, "\n") {
+			paths = append(paths, &c.PluginKeys[i])
+		}
+	}
+	for _, p := range paths {
 		if *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(dir, *p)
 		}
