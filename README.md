@@ -234,12 +234,16 @@ it matches a configured address.
 
 ```sh
 go install gitlab.autonubil.net/czeumer/phei@latest   # or, in a checkout: go build .
-phei token        # writes phei.yaml with you as its user, and prints your token
+phei token        # writes phei.yaml with you as its user, and your token to .env
 phei serve
+phei tui          # in another terminal; reads the token from .env
 ```
 
 `phei token` adds a token to an existing config the same way (`-u` names the
-user; a new name adds a user). `phei.example.yaml` shows every option.
+user; a new name adds a user). It also writes `PHEI_TOKEN` and `PHEI_URL` to
+the `.env` next to the config (`--no-env` skips that), and adds it to the
+`.gitignore` there when the directory is in a git repository.
+`phei.example.yaml` shows every option.
 
 Open `http://127.0.0.1:7777` and log in with the token, or run
 `PHEI_TOKEN=<token> ./phei tui`. Then point an agent at it, for example Claude

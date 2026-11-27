@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -52,9 +53,16 @@ func tuiCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "tui",
 		Short: "Answer questions and follow your agents in the terminal",
-		Long:  "Connects to a phei server as the user of the token in $PHEI_TOKEN or --token-file.",
+		Long: "Connects to a phei server as the user of the token in $PHEI_TOKEN, ./.env or --token-file.\n" +
+			"The server is --url, else $PHEI_URL or the one in ./.env.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			token := cleanToken(os.Getenv("PHEI_TOKEN"))
+			token := cleanToken(os.Getenv(envToken))
+			if token == "" {
+				token = readEnv(".env", envToken)
+			}
+			if !cmd.Flags().Changed("url") {
+				url = cmp.Or(os.Getenv(envURL), readEnv(".env", envURL), url)
+			}
 			if tokenFile != "" {
 				b, err := os.ReadFile(tokenFile)
 				if err != nil {
@@ -63,7 +71,7 @@ func tuiCmd() *cobra.Command {
 				token = cleanToken(string(b))
 			}
 			if token == "" {
-				return errors.New("set PHEI_TOKEN or pass --token-file")
+				return errors.New("set PHEI_TOKEN (or put it in ./.env, as `phei token` does) or pass --token-file")
 			}
 			return tui.Run(cmd.Context(), url, token)
 		},
@@ -81,7 +89,7 @@ func versionCmd() *cobra.Command {
 
 func tokenCmd() *cobra.Command {
 	var cfgPath, user string
-	var printOnly bool
+	var printOnly, noEnv bool
 	cmd := &cobra.Command{
 		Use:   "token",
 		Short: "Make a new access token and add its hash to the config",
@@ -111,13 +119,20 @@ func tokenCmd() *cobra.Command {
 			default:
 				fmt.Printf("added the token to user %q in %s\n", edit.User, cfgPath)
 			}
-			fmt.Printf("\ntoken: %s\n\nIt is not stored anywhere else. (Re)start `phei serve -c %s` to use it, e.g.\n  PHEI_TOKEN=%s phei tui\n", tok, cfgPath, tok)
+			fmt.Printf("\ntoken: %s\n", tok)
+			if !noEnv {
+				if err := writeEnv(cfgPath, tok); err != nil {
+					return err
+				}
+			}
+			fmt.Printf("\n(Re)start `phei serve -c %s` to use it.\n", cfgPath)
 			return nil
 		},
 	}
 	cmd.Flags().StringVarP(&cfgPath, "config", "c", "phei.yaml", "config file to add the token to")
 	cmd.Flags().StringVarP(&user, "user", "u", "", "user the token is for")
 	cmd.Flags().BoolVar(&printOnly, "print", false, "only print the token and its hash")
+	cmd.Flags().BoolVar(&noEnv, "no-env", false, "do not write the token to .env next to the config")
 	var checkPath string
 	check := &cobra.Command{
 		Use:   "check",
@@ -127,7 +142,7 @@ func tokenCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			tok := cleanToken(os.Getenv("PHEI_TOKEN"))
+			tok := cleanToken(cmp.Or(os.Getenv(envToken), readEnv(".env", envToken)))
 			if tok == "" {
 				return errors.New("put the token in PHEI_TOKEN")
 			}
@@ -281,4 +296,31 @@ func openState(cfg *config.Config, stdio bool, log *slog.Logger) (*store.Bolt, e
 		return nil, nil
 	}
 	return st, err
+}
+
+// writeEnv puts the token, and the server's URL, in the .env next to the
+// config, and keeps that file out of git.
+func writeEnv(cfgPath, tok string) error {
+	envPath := filepath.Join(filepath.Dir(cfgPath), ".env")
+	set := map[string]string{envToken: tok}
+	if cfg, err := config.Load(cfgPath); err == nil {
+		set[envURL] = cfg.PublicURL
+	}
+	replaced, err := updateEnv(envPath, set)
+	if err != nil {
+		return fmt.Errorf("%s: %w", envPath, err)
+	}
+	if replaced {
+		fmt.Printf("replaced PHEI_TOKEN in %s (the old token still works until removed from the config)\n", envPath)
+	} else {
+		fmt.Printf("wrote PHEI_TOKEN to %s\n", envPath)
+	}
+	did, err := ignoreInGit(envPath)
+	if err != nil {
+		return fmt.Errorf("keeping %s out of git: %w", envPath, err)
+	}
+	if did != "" {
+		fmt.Println(did)
+	}
+	return nil
 }
