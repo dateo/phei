@@ -125,7 +125,7 @@ func startAuth(t *testing.T) *authEnv {
 	b = broker.New(cfg, host, ws.Link, log)
 	ws.SetBroker(b)
 	_ = host.Register(context.Background(), drivers.Inbox{})
-	m := mcpserver.New(b, "test", "").MCP()
+	m := mcpserver.New(b, "test", "", nil).MCP()
 	srv := httptest.NewServer(ws.Handler(func(*http.Request) *mcp.Server { return m }))
 	t.Cleanup(srv.Close)
 	cfg.PublicURL = srv.URL

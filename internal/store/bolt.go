@@ -10,7 +10,10 @@ import (
 	"go.etcd.io/bbolt"
 
 	"gitlab.autonubil.net/czeumer/phei/internal/broker"
+	"gitlab.autonubil.net/czeumer/phei/internal/mcpserver"
+	"gitlab.autonubil.net/czeumer/phei/internal/settings"
 	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
+	"gitlab.autonubil.net/czeumer/phei/internal/usage"
 )
 
 // schemaVersion is bumped when records change incompatibly.
@@ -21,6 +24,9 @@ var (
 	bucketRuns      = []byte("runs")
 	bucketQuestions = []byte("questions")
 	bucketTokens    = []byte("tokens")
+	bucketSettings  = []byte("settings")
+	bucketSessions  = []byte("mcp_sessions")
+	bucketUsage     = []byte("usage")
 	keyVersion      = []byte("version")
 )
 
@@ -33,8 +39,11 @@ type Bolt struct {
 }
 
 var (
-	_ broker.Store = (*Bolt)(nil)
-	_ tokens.Store = (*Bolt)(nil)
+	_ broker.Store           = (*Bolt)(nil)
+	_ tokens.Store           = (*Bolt)(nil)
+	_ settings.Store         = (*Bolt)(nil)
+	_ mcpserver.SessionStore = (*Bolt)(nil)
+	_ usage.Store            = (*Bolt)(nil)
 )
 
 // Open opens or creates the state file at path. It fails with ErrLocked if
@@ -48,7 +57,7 @@ func Open(path string) (*Bolt, error) {
 		return nil, err
 	}
 	err = db.Update(func(tx *bbolt.Tx) error {
-		for _, name := range [][]byte{bucketMeta, bucketRuns, bucketQuestions, bucketTokens} {
+		for _, name := range [][]byte{bucketMeta, bucketRuns, bucketQuestions, bucketTokens, bucketSettings, bucketSessions, bucketUsage} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}
@@ -144,6 +153,91 @@ func (s *Bolt) LoadTokens() (out []tokens.Token, err error) {
 				return fmt.Errorf("token %s: %w", k, err)
 			}
 			out = append(out, t)
+			return nil
+		})
+	})
+	return out, err
+}
+
+func (s *Bolt) PutSettings(user string, v settings.Settings) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return put(tx.Bucket(bucketSettings), user, v) })
+}
+
+func (s *Bolt) LoadSettings() (map[string]settings.Settings, error) {
+	out := map[string]settings.Settings{}
+	err := s.db.View(func(tx *bbolt.Tx) error {
+		return tx.Bucket(bucketSettings).ForEach(func(k, v []byte) error {
+			var st settings.Settings
+			if err := json.Unmarshal(v, &st); err != nil {
+				return fmt.Errorf("settings of %s: %w", k, err)
+			}
+			out[string(k)] = st
+			return nil
+		})
+	})
+	return out, err
+}
+
+func (s *Bolt) PutSession(r mcpserver.SessionRecord) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return put(tx.Bucket(bucketSessions), r.ID, r) })
+}
+
+func (s *Bolt) GetSession(id string) (r mcpserver.SessionRecord, ok bool, err error) {
+	err = s.db.View(func(tx *bbolt.Tx) error {
+		v := tx.Bucket(bucketSessions).Get([]byte(id))
+		if v == nil {
+			return nil
+		}
+		ok = true
+		return json.Unmarshal(v, &r)
+	})
+	return r, ok, err
+}
+
+func (s *Bolt) DeleteSession(id string) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return tx.Bucket(bucketSessions).Delete([]byte(id)) })
+}
+
+// PruneSessions forgets session records made before t.
+func (s *Bolt) PruneSessions(t time.Time) (int, error) {
+	n := 0
+	err := s.db.Update(func(tx *bbolt.Tx) error {
+		b := tx.Bucket(bucketSessions)
+		var old [][]byte
+		_ = b.ForEach(func(k, v []byte) error {
+			var r mcpserver.SessionRecord
+			if json.Unmarshal(v, &r) != nil || r.Created.Before(t) {
+				old = append(old, append([]byte(nil), k...))
+			}
+			return nil
+		})
+		for _, k := range old {
+			if err := b.Delete(k); err != nil {
+				return err
+			}
+		}
+		n = len(old)
+		return nil
+	})
+	return n, err
+}
+
+func (s *Bolt) PutUsage(r usage.Record) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return put(tx.Bucket(bucketUsage), r.Key, r) })
+}
+
+func (s *Bolt) DeleteUsage(key string) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return tx.Bucket(bucketUsage).Delete([]byte(key)) })
+}
+
+func (s *Bolt) LoadUsage() (out []usage.Record, err error) {
+	err = s.db.View(func(tx *bbolt.Tx) error {
+		return tx.Bucket(bucketUsage).ForEach(func(k, v []byte) error {
+			var r usage.Record
+			if err := json.Unmarshal(v, &r); err != nil {
+				return fmt.Errorf("usage %q: %w", k, err)
+			}
+			out = append(out, r)
 			return nil
 		})
 	})

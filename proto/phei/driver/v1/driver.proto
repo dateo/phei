@@ -185,4 +185,9 @@ message Answer {
   // What the person typed, for channels without buttons: phei reads it
   // against the question (see ParseTextAnswer) when value_json is empty.
   string text = 7;
+  // Instead of an answer, a message for the agent behind run_id over the
+  // back-channel: "stop", "prompt" (text is the prompt) or "status".
+  // question_id stays empty; phei checks the sender owns the run.
+  string command = 8;
+  string run_id = 9;
 }
