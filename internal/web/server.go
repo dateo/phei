@@ -49,6 +49,8 @@ type Server struct {
 	log      *slog.Logger
 	secret   []byte
 	oidc     *oidcLogin // nil without oidc in the config
+	// mcpWrap wraps the MCP handler inside the token check (session revival).
+	mcpWrap func(http.Handler) http.Handler
 }
 
 // New returns a server. The secret comes from the config, or is random.
@@ -67,6 +69,9 @@ func New(cfg *config.Config, host *plugins.Host, tok *tokens.Manager, log *slog.
 	return s
 }
 
+// SetMCPWrap wraps the streamable HTTP handler, inside the token check.
+func (s *Server) SetMCPWrap(f func(http.Handler) http.Handler) { s.mcpWrap = f }
+
 // SetSettings wires the users' settings.
 func (s *Server) SetSettings(m *settings.Manager) { s.settings = m }
 
@@ -78,7 +83,11 @@ func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler
 	mux := http.NewServeMux()
 
 	streamable := mcp.NewStreamableHTTPHandler(mcpServer, &mcp.StreamableHTTPOptions{SessionTimeout: 30 * time.Minute})
-	mux.Handle("/mcp", auth.RequireBearerToken(s.verifyToken, nil)(streamable))
+	var mcpHandler http.Handler = streamable
+	if s.mcpWrap != nil {
+		mcpHandler = s.mcpWrap(streamable)
+	}
+	mux.Handle("/mcp", auth.RequireBearerToken(s.verifyToken, nil)(mcpHandler))
 
 	mux.HandleFunc("GET /api/auth", s.authOptions)
 	mux.HandleFunc("GET /auth/login", s.oidcStart)

@@ -10,6 +10,7 @@ import (
 	"go.etcd.io/bbolt"
 
 	"gitlab.autonubil.net/czeumer/phei/internal/broker"
+	"gitlab.autonubil.net/czeumer/phei/internal/mcpserver"
 	"gitlab.autonubil.net/czeumer/phei/internal/settings"
 	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
 )
@@ -23,6 +24,7 @@ var (
 	bucketQuestions = []byte("questions")
 	bucketTokens    = []byte("tokens")
 	bucketSettings  = []byte("settings")
+	bucketSessions  = []byte("mcp_sessions")
 	keyVersion      = []byte("version")
 )
 
@@ -35,9 +37,10 @@ type Bolt struct {
 }
 
 var (
-	_ broker.Store   = (*Bolt)(nil)
-	_ tokens.Store   = (*Bolt)(nil)
-	_ settings.Store = (*Bolt)(nil)
+	_ broker.Store           = (*Bolt)(nil)
+	_ tokens.Store           = (*Bolt)(nil)
+	_ settings.Store         = (*Bolt)(nil)
+	_ mcpserver.SessionStore = (*Bolt)(nil)
 )
 
 // Open opens or creates the state file at path. It fails with ErrLocked if
@@ -51,7 +54,7 @@ func Open(path string) (*Bolt, error) {
 		return nil, err
 	}
 	err = db.Update(func(tx *bbolt.Tx) error {
-		for _, name := range [][]byte{bucketMeta, bucketRuns, bucketQuestions, bucketTokens, bucketSettings} {
+		for _, name := range [][]byte{bucketMeta, bucketRuns, bucketQuestions, bucketTokens, bucketSettings, bucketSessions} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}
@@ -170,6 +173,50 @@ func (s *Bolt) LoadSettings() (map[string]settings.Settings, error) {
 		})
 	})
 	return out, err
+}
+
+func (s *Bolt) PutSession(r mcpserver.SessionRecord) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return put(tx.Bucket(bucketSessions), r.ID, r) })
+}
+
+func (s *Bolt) GetSession(id string) (r mcpserver.SessionRecord, ok bool, err error) {
+	err = s.db.View(func(tx *bbolt.Tx) error {
+		v := tx.Bucket(bucketSessions).Get([]byte(id))
+		if v == nil {
+			return nil
+		}
+		ok = true
+		return json.Unmarshal(v, &r)
+	})
+	return r, ok, err
+}
+
+func (s *Bolt) DeleteSession(id string) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return tx.Bucket(bucketSessions).Delete([]byte(id)) })
+}
+
+// PruneSessions forgets session records made before t.
+func (s *Bolt) PruneSessions(t time.Time) (int, error) {
+	n := 0
+	err := s.db.Update(func(tx *bbolt.Tx) error {
+		b := tx.Bucket(bucketSessions)
+		var old [][]byte
+		_ = b.ForEach(func(k, v []byte) error {
+			var r mcpserver.SessionRecord
+			if json.Unmarshal(v, &r) != nil || r.Created.Before(t) {
+				old = append(old, append([]byte(nil), k...))
+			}
+			return nil
+		})
+		for _, k := range old {
+			if err := b.Delete(k); err != nil {
+				return err
+			}
+		}
+		n = len(old)
+		return nil
+	})
+	return n, err
 }
 
 func (s *Bolt) Close() error { return s.db.Close() }

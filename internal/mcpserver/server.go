@@ -68,7 +68,17 @@ type Server struct {
 
 	mu      sync.Mutex
 	servers map[string]*mcp.Server
+
+	// Session revival (revive.go): new sessions take turns on newMu, and a
+	// revival puts the id it wants in slot for nextSessionID.
+	newMu         sync.Mutex
+	slotMu        sync.Mutex
+	slot          string
+	onReviveError func(error)
 }
+
+// OnReviveError reports sessions that could not be revived.
+func (s *Server) OnReviveError(f func(error)) { s.onReviveError = f }
 
 // New returns a Server. principal is only used over stdio; modeOf may be nil.
 func New(b *broker.Broker, version, principal string, modeOf func(user string) string) *Server {
@@ -114,6 +124,7 @@ func (s *Server) build(mode string) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "phei", Title: "phei", Version: s.version}, &mcp.ServerOptions{
 		Instructions: Instructions(mode),
 		SchemaCache:  s.schemas,
+		GetSessionID: s.nextSessionID,
 		InitializedHandler: func(_ context.Context, req *mcp.InitializedRequest) {
 			ss := req.Session
 			go func() {
