@@ -97,7 +97,7 @@ belongs to one user.
   time, and can be revoked. A new token is shown once, together with
   ready-to-paste commands for Claude Code and the TUI. phei keeps only the
   token's SHA-256, in the state file.
-- **Tokens in the config** (`token_sha256`, made with `phei token`) suit
+- **Tokens in the config** (`token_sha256`, added by `phei token`) suit
   headless setups. phei reads them at start. `phei token check -c phei.yaml`
   tells which user a token belongs to.
 
@@ -234,10 +234,12 @@ it matches a configured address.
 
 ```sh
 go install gitlab.autonubil.net/czeumer/phei@latest   # or, in a checkout: go build .
-./phei token                     # prints a token and its token_sha256
-cp phei.example.yaml phei.yaml   # put the hash under your user
-./phei serve
+phei token        # writes phei.yaml with you as its user, and prints your token
+phei serve
 ```
+
+`phei token` adds a token to an existing config the same way (`-u` names the
+user; a new name adds a user). `phei.example.yaml` shows every option.
 
 Open `http://127.0.0.1:7777` and log in with the token, or run
 `PHEI_TOKEN=<token> ./phei tui`. Then point an agent at it, for example Claude

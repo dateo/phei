@@ -4,10 +4,9 @@
 package cli
 
 import (
+	"cmp"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -81,28 +80,50 @@ func versionCmd() *cobra.Command {
 }
 
 func tokenCmd() *cobra.Command {
+	var cfgPath, user string
+	var printOnly bool
 	cmd := &cobra.Command{
 		Use:   "token",
-		Short: "Make a new access token and the hash to put in token_sha256",
-		Long: "Prints a new token and its hash. The token goes to the agent or the TUI (PHEI_TOKEN);\n" +
-			"the hash goes under the user's token_sha256 in the config, and the server reads it at start.",
+		Short: "Make a new access token and add its hash to the config",
+		Long: "Makes a new token for agents, the TUI and scripts, and adds its hash under the user's\n" +
+			"token_sha256 in the config (-c), creating the file or the user if needed. Without --user,\n" +
+			"the config's only user gets it (for a new file: $USER). The server reads the config at\n" +
+			"start. Users can also make tokens themselves in the web inbox.",
 		RunE: func(*cobra.Command, []string) error {
-			b := make([]byte, 24)
-			if _, err := rand.Read(b); err != nil {
+			tok := tokens.NewSecret()
+			hash := tokens.Hash(tok)
+			if printOnly {
+				fmt.Printf("token:        %s\ntoken_sha256: %s\n", tok, hash)
+				return nil
+			}
+			if _, err := os.Stat(cfgPath); errors.Is(err, os.ErrNotExist) && user == "" {
+				user = cmp.Or(os.Getenv("USER"), "me")
+			}
+			edit, err := config.AddTokenHash(cfgPath, user, hash)
+			if err != nil {
 				return err
 			}
-			tok := "phei_" + base64.RawURLEncoding.EncodeToString(b)
-			sum := sha256.Sum256([]byte(tok))
-			fmt.Printf("token:        %s\ntoken_sha256: %s\n", tok, hex.EncodeToString(sum[:]))
+			switch {
+			case edit.Created:
+				fmt.Printf("wrote %s with user %q\n", cfgPath, edit.User)
+			case edit.NewUser:
+				fmt.Printf("added user %q to %s\n", edit.User, cfgPath)
+			default:
+				fmt.Printf("added the token to user %q in %s\n", edit.User, cfgPath)
+			}
+			fmt.Printf("\ntoken: %s\n\nIt is not stored anywhere else. (Re)start `phei serve -c %s` to use it, e.g.\n  PHEI_TOKEN=%s phei tui\n", tok, cfgPath, tok)
 			return nil
 		},
 	}
-	var cfgPath string
+	cmd.Flags().StringVarP(&cfgPath, "config", "c", "phei.yaml", "config file to add the token to")
+	cmd.Flags().StringVarP(&user, "user", "u", "", "user the token is for")
+	cmd.Flags().BoolVar(&printOnly, "print", false, "only print the token and its hash")
+	var checkPath string
 	check := &cobra.Command{
 		Use:   "check",
 		Short: "Tell which user of a config the token in $PHEI_TOKEN belongs to",
 		RunE: func(*cobra.Command, []string) error {
-			cfg, err := config.Load(cfgPath)
+			cfg, err := config.Load(checkPath)
 			if err != nil {
 				return err
 			}
@@ -112,13 +133,13 @@ func tokenCmd() *cobra.Command {
 			}
 			sum := sha256.Sum256([]byte(tok))
 			if u := cfg.UserByToken(tok); u != nil {
-				fmt.Printf("%s: the token belongs to user %q\n", cfgPath, u.ID)
+				fmt.Printf("%s: the token belongs to user %q\n", checkPath, u.ID)
 				return nil
 			}
-			return fmt.Errorf("%s: no user has this token; add token_sha256: %s under a user and restart the server", cfgPath, hex.EncodeToString(sum[:]))
+			return fmt.Errorf("%s: no user has this token; add token_sha256: %s under a user and restart the server", checkPath, hex.EncodeToString(sum[:]))
 		},
 	}
-	check.Flags().StringVarP(&cfgPath, "config", "c", "phei.yaml", "config file")
+	check.Flags().StringVarP(&checkPath, "config", "c", "phei.yaml", "config file")
 	cmd.AddCommand(check)
 	return cmd
 }
