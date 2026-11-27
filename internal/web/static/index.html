@@ -177,21 +177,51 @@ function readForm(el, schema) {
   return out;
 }
 
-function runCard(r) {
+const kindLabel = { stop: 'Stop', status: 'Status request', prompt: 'Prompt' };
+
+// talkTo adds the back-channel to an element: stop, status, prompt, sent to
+// a run (target.run_id) or a session (target.session_id), and what became of
+// the last messages.
+function talkTo(el, target, messages) {
+  const mine = messages.filter(m => target.run_id ? m.runId === target.run_id : (m.sessionId === target.session_id && !m.runId)).slice(0, 3);
+  const box = document.createElement('div');
+  box.innerHTML = `<div class="row" style="margin-top:10px"><button data-k="status">Status?</button><button data-k="stop">Stop</button><button data-k="prompt">Prompt…</button></div>
+    <div data-p hidden><textarea placeholder="A new instruction for the agent"></textarea><div class="row" style="margin-top:6px"><button class="primary" data-send>Send</button></div></div>
+    ${mine.map(m => `<div class="meta">${kindLabel[m.kind]}${m.text ? ': ' + esc(m.text.slice(0, 80)) : ''} · sent ${ago(m.created)} · ${m.delivered ? 'delivered ' + ago(m.delivered) : 'waiting for the agent to check in'}</div>`).join('')}
+    <div class="err"></div>`;
+  const fail = e => box.querySelector('.err').textContent = e.message;
+  const send = (kind, text) => api('/api/messages', { method:'POST', body: JSON.stringify({ kind, text, ...target }) }).then(() => renderInbox('runs')).catch(fail);
+  box.querySelector('[data-k=status]').onclick = () => send('status');
+  box.querySelector('[data-k=stop]').onclick = () => confirm('Ask the agent to stop?') && send('stop');
+  box.querySelector('[data-k=prompt]').onclick = () => { box.querySelector('[data-p]').hidden = false; box.querySelector('textarea').focus(); };
+  box.querySelector('[data-send]').onclick = () => send('prompt', box.querySelector('textarea').value);
+  el.append(box);
+}
+
+function runCard(r, messages) {
   const el = document.createElement('div');
   el.className = 'card';
   el.innerHTML = `<div class="meta">${esc(r.agent || 'agent')} · <span class="s-${esc(r.status)}">${esc(r.status)}</span> · ${ago(r.updated)}${r.step ? ' · ' + esc(r.step) : ''}</div>
     <div><strong>${esc(r.title)}</strong></div><div>${esc(r.status === 'active' ? (r.message || r.summary) : r.summary)}</div>
     ${r.status === 'active' ? `<div class="bar"><div style="width:${r.percent || 0}%"></div></div>` : ''}`;
+  if (r.status === 'active') talkTo(el, { run_id: r.id }, messages);
+  return el;
+}
+
+function sessionCard(s, messages) {
+  const el = document.createElement('div');
+  el.className = 'card';
+  el.innerHTML = `<div><strong>${esc(s.agent || 'agent')}</strong></div><div class="meta">connected ${ago(s.started)} · last heard ${ago(s.lastSeen)}</div>`;
+  talkTo(el, { session_id: s.id }, messages);
   return el;
 }
 
 // Progress events only redraw the work list, so a half-typed answer survives.
 async function renderInbox(part = 'all') {
-  const { questions, runs } = await api('/api/inbox');
+  const { questions, runs, sessions, messages } = await api('/api/inbox');
   if (location.hash === '#tokens' || location.hash === '#settings') return;
   if (part === 'all') {
-    app.innerHTML = '<h2>Questions</h2><div id="qs"></div><h2>Work</h2><div id="rs"></div><div class="row" style="margin-top:24px"><button id="out">Log out</button></div>';
+    app.innerHTML = '<h2>Questions</h2><div id="qs"></div><h2>Work</h2><div id="rs"></div><h2>Connected agents</h2><div id="ss"></div><div class="row" style="margin-top:24px"><button id="out">Log out</button></div>';
     document.getElementById('out').onclick = () => api('/api/logout', { method:'POST' }).then(loginForm);
   }
   if (part !== 'runs') {
@@ -200,11 +230,17 @@ async function renderInbox(part = 'all') {
     if (!questions.length) qs.innerHTML = '<div class="empty">Nothing to answer.</div>';
     questions.forEach(q => qs.append(questionCard(q, v => api(`/api/questions/${q.id}/answer`, { method:'POST', body: JSON.stringify({ value: v }) }).then(() => renderInbox('questions')))));
   }
-  if (part !== 'questions') {
+  // Do not redraw the work list under a prompt being typed.
+  const typing = document.activeElement?.closest?.('#rs, #ss') && document.activeElement.tagName === 'TEXTAREA' && document.activeElement.value;
+  if (part !== 'questions' && !(part === 'runs' && typing)) {
     const rs = document.getElementById('rs');
     rs.replaceChildren();
     if (!runs.length) rs.innerHTML = '<div class="empty">No agent is working for you right now.</div>';
-    runs.forEach(r => rs.append(runCard(r)));
+    runs.forEach(r => rs.append(runCard(r, messages)));
+    const ss = document.getElementById('ss');
+    ss.replaceChildren();
+    if (!sessions.length) ss.innerHTML = '<div class="empty">No agent is connected.</div>';
+    sessions.forEach(x => ss.append(sessionCard(x, messages)));
   }
 }
 
@@ -230,7 +266,7 @@ async function start() {
     window.onhashchange = route;
     await route();
     const es = new EventSource('/api/events');
-    ['run.started','run.progress','run.ended'].forEach(t => es.addEventListener(t, () => renderInbox('runs')));
+    ['run.started','run.progress','run.ended','message.sent','message.delivered'].forEach(t => es.addEventListener(t, () => renderInbox('runs')));
     ['question.asked','question.settled'].forEach(t => es.addEventListener(t, () => renderInbox('questions')));
   } catch (e) { if (e.status === 401) loginForm(); else app.textContent = e.message; }
 }

@@ -95,6 +95,7 @@ func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler
 	mux.HandleFunc("GET /api/sessions", s.authed(s.sessions))
 	mux.HandleFunc("GET /api/drivers", s.authed(s.drivers))
 	mux.HandleFunc("POST /api/questions/{id}/answer", s.authed(s.answer))
+	mux.HandleFunc("POST /api/messages", s.authed(s.sendMessage))
 	mux.HandleFunc("GET /api/link/{id}", s.linkQuestion)
 	mux.HandleFunc("POST /api/link/{id}/answer", s.linkAnswer)
 	// Channels call back with GET (verification handshakes) and POST.
@@ -265,7 +266,36 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, p string) {
 
 func (s *Server) inbox(w http.ResponseWriter, _ *http.Request, p string) {
 	qs, runs := s.b.Inbox(p)
-	writeJSON(w, map[string]any{"questions": nonNil(qs), "runs": nonNil(runs)})
+	var open []broker.Session
+	for _, ss := range s.b.Sessions(p) {
+		if !ss.Closed {
+			open = append(open, ss)
+		}
+	}
+	writeJSON(w, map[string]any{"questions": nonNil(qs), "runs": nonNil(runs), "sessions": nonNil(open), "messages": nonNil(s.b.Messages(p))})
+}
+
+// sendMessage sends an agent session (or the session of a run) a message
+// over the back-channel: stop, prompt or status.
+func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request, p string) {
+	var in struct {
+		Kind      string `json:"kind"`
+		Text      string `json:"text"`
+		SessionID string `json:"session_id"`
+		RunID     string `json:"run_id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&in); err != nil || (in.SessionID == "") == (in.RunID == "") {
+		writeErr(w, http.StatusBadRequest, "send {\"kind\": \"stop\" | \"prompt\" | \"status\", \"text\": ..., and \"session_id\" or \"run_id\"}")
+		return
+	}
+	m, err := s.b.SendMessage(p, in.SessionID, in.RunID, in.Kind, in.Text)
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	s.log.Info("message to agent", "user", p, "kind", m.Kind, "session", m.SessionID, "run", m.RunID)
+	w.WriteHeader(http.StatusAccepted)
+	writeJSON(w, m)
 }
 
 func (s *Server) sessions(w http.ResponseWriter, _ *http.Request, p string) {

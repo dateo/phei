@@ -112,6 +112,7 @@ type Event struct {
 	Type     string        `json:"type"`
 	Run      *RunView      `json:"run,omitempty"`
 	Question *QuestionView `json:"question,omitempty"`
+	Message  *Message      `json:"message,omitempty"`
 }
 
 // Event types.
