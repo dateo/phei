@@ -306,6 +306,34 @@ session (after a phei restart, say) and reports on that run. The API is
 `POST /api/messages` with `kind` (`stop`, `prompt`, `status`), `text`, and a
 `run_id` or a `session_id`.
 
+### Restarts and outages
+
+phei can restart, or be unreachable for a while, without its clients
+noticing much:
+
+- **Agents keep their MCP session.** The MCP Go SDK forgets sessions on
+  restart, and an agent would then get `404` and have to start over, which not
+  every client does well. With a `state_file`, phei records how each session
+  was initialized. When a request comes in for a session it no longer knows,
+  phei initializes that session again under the same id and then serves the
+  request. Runs and questions survive restarts anyway, so the agent carries on
+  where it was. A session the client ended (`DELETE`) stays ended. A session
+  can be revived only by its own user's token, and records are forgotten
+  after 30 days.
+- **`phei tui`** starts even while phei is down, shows *reconnecting*, and
+  reconnects on its own, retrying after one second at first and then less
+  often, up to every 30 seconds. Once connected again, it catches up on what
+  it missed.
+- **The web inbox** shows a banner while phei is unreachable, retries on its
+  own, and refreshes once its live connection is back. It asks you to log in
+  only when phei says the login no longer counts. That happens after a restart
+  only if no fixed `secret` is configured.
+- **The channel plugins** reconnect to Slack, Rocket.Chat and the Bot
+  Framework by themselves, and phei restarts a plugin that died.
+
+Stdio sessions end with the process that serves them. The MCP client starts
+a new one.
+
 ## Development
 
 ```sh

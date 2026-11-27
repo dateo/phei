@@ -34,6 +34,7 @@
 <body>
 <main>
   <header><nav><h1>phei</h1><a href="#" id="nav-inbox" hidden>Inbox</a><a href="#settings" id="nav-tokens" hidden>Settings</a></nav><span class="meta" id="who"></span></header>
+  <div class="card err" id="offline" hidden>phei is not reachable right now; reconnecting…</div>
   <div id="app"></div>
 </main>
 <script>
@@ -42,12 +43,23 @@ const linkMode = location.pathname.startsWith('/q/');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ago = t => { const s = (Date.now() - new Date(t)) / 1000; return s < 60 ? 'just now' : s < 3600 ? Math.floor(s/60)+' min ago' : Math.floor(s/3600)+' h ago'; };
 
+const setOffline = off => document.getElementById('offline').hidden = !off;
+
 async function api(path, opts = {}) {
-  const r = await fetch(path, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, ...opts });
+  let r;
+  try { r = await fetch(path, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, ...opts }); }
+  catch (e) { setOffline(true); throw Object.assign(new Error('phei is not reachable'), { offline: true }); }
+  // A proxy in front of a restarting phei answers 502-504.
+  if (r.status >= 502 && r.status <= 504) { setOffline(true); throw Object.assign(new Error('phei is not reachable'), { offline: true, status: r.status }); }
+  setOffline(false);
   const body = r.status === 204 ? null : await r.json().catch(() => null);
   if (!r.ok) throw Object.assign(new Error(body?.error || r.statusText), { status: r.status });
   return body;
 }
+
+// Reconnecting: retry after a second, then less often, up to every 30.
+let retryWait = 1000;
+const retryLater = f => { setTimeout(f, retryWait); retryWait = Math.min(retryWait * 2, 30000); };
 
 async function loginForm() {
   document.getElementById('who').textContent = '';
@@ -254,7 +266,32 @@ async function renderLink() {
     }
     app.replaceChildren(questionCard(q, v => api(`/api/link/${id}/answer${qs}`, { method:'POST', body: JSON.stringify({ value: v }) }).then(show)));
   };
-  try { show(await api(`/api/link/${id}${qs}`)); } catch (e) { app.innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
+  try { show(await api(`/api/link/${id}${qs}`)); }
+  catch (e) { if (e.offline) retryLater(renderLink); else app.innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
+}
+
+let events;
+
+// listen follows the inbox's events. The browser reconnects the stream by
+// itself after network trouble; once it does, catch up on what was missed.
+// A stream the server refused (it restarted, the login no longer counts) is
+// started over from scratch.
+function listen() {
+  if (events) events.close();
+  events = new EventSource('/api/events');
+  let opened = false;
+  events.onopen = () => {
+    setOffline(false);
+    retryWait = 1000;
+    if (opened) { renderInbox('questions'); renderInbox('runs'); }
+    opened = true;
+  };
+  events.onerror = () => {
+    setOffline(true);
+    if (events.readyState === EventSource.CLOSED) { events.close(); retryLater(start); }
+  };
+  ['run.started','run.progress','run.ended','message.sent','message.delivered'].forEach(t => events.addEventListener(t, () => renderInbox('runs')));
+  ['question.asked','question.settled'].forEach(t => events.addEventListener(t, () => renderInbox('questions')));
 }
 
 async function start() {
@@ -265,10 +302,13 @@ async function start() {
     ['nav-inbox','nav-tokens'].forEach(id => document.getElementById(id).hidden = false);
     window.onhashchange = route;
     await route();
-    const es = new EventSource('/api/events');
-    ['run.started','run.progress','run.ended','message.sent','message.delivered'].forEach(t => es.addEventListener(t, () => renderInbox('runs')));
-    ['question.asked','question.settled'].forEach(t => es.addEventListener(t, () => renderInbox('questions')));
-  } catch (e) { if (e.status === 401) loginForm(); else app.textContent = e.message; }
+    retryWait = 1000;
+    listen();
+  } catch (e) {
+    if (e.status === 401) { if (events) events.close(); loginForm(); }
+    else if (e.offline) retryLater(start);
+    else app.textContent = e.message;
+  }
 }
 start();
 </script>
