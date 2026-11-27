@@ -90,6 +90,11 @@ func TestSynapseEncryptedThroughPhei(t *testing.T) {
 	if _, err := os.Stat(store + ".recovery-key"); err != nil {
 		t.Fatalf("no recovery key kept: %v", err)
 	}
+	for _, f := range []string{store, store + "-wal", store + ".recovery-key"} {
+		if st, err := os.Stat(f); err == nil && st.Mode().Perm() != 0o600 {
+			t.Errorf("%s is %v, want private", f, st.Mode().Perm())
+		}
+	}
 	mach := aliceCrypto.Machine()
 	eventually(t, "bot device cross-signed", func() bool {
 		devices, err := mach.FetchKeys(ctx, []id.UserID{bot.user}, true)
