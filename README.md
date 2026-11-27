@@ -284,6 +284,28 @@ Set it on the web inbox's *Settings* page, or with
 `phei tui`). `phei settings` shows the current value. A change applies to agent
 sessions started after it; running sessions keep the instructions they got.
 
+### Talking back to agents
+
+From the web inbox you can reach a running agent: on its run, or on a
+connected agent session, press **Status?**, **Stop** or **Prompt…**.
+
+| Message | The agent… |
+|---|---|
+| Stop | stops as soon as it is safe, ends its run as cancelled, says where it left off, and waits |
+| Prompt | takes your text as a new instruction, as if you had typed it to it |
+| Status? | reports where it is with `notify_progress` on its run, which you see on the run card and in your channels |
+
+MCP has no way to push into an agent's conversation. Your message therefore
+reaches the agent **with its next phei tool call**: in the `from_human` field
+of any phei tool result, or through `check_messages`, which the instructions
+tell agents to call between steps of long work. A message also ends a pending
+`await_answer` early, so a stop is not held up by an open question. The inbox
+shows whether a message was delivered or is still waiting for the agent to
+check in. A message for a run also reaches the agent if it comes back in a new
+session (after a phei restart, say) and reports on that run. The API is
+`POST /api/messages` with `kind` (`stop`, `prompt`, `status`), `text`, and a
+`run_id` or a `session_id`.
+
 ## Development
 
 ```sh

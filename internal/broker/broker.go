@@ -43,6 +43,7 @@ type Broker struct {
 	runs      map[string]*run
 	questions map[string]*question
 	subs      map[string]map[chan Event]struct{}
+	messages  []*Message // the back-channel, see messages.go
 
 	// Persistence (persist.go): saves feeds the writer while a store is
 	// attached; nil means state lives in memory only.
