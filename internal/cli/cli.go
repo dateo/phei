@@ -1,0 +1,217 @@
+// Package cli is the phei command: the server (MCP over streamable HTTP for
+// many sessions and users, or stdio for one, the web inbox, the channel
+// drivers), the terminal inbox and the token helper.
+package cli
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/spf13/cobra"
+
+	"gitlab.autonubil.net/czeumer/phei/internal/broker"
+	"gitlab.autonubil.net/czeumer/phei/internal/config"
+	"gitlab.autonubil.net/czeumer/phei/internal/drivers"
+	"gitlab.autonubil.net/czeumer/phei/internal/mcpserver"
+	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
+	"gitlab.autonubil.net/czeumer/phei/internal/store"
+	"gitlab.autonubil.net/czeumer/phei/internal/tui"
+	"gitlab.autonubil.net/czeumer/phei/internal/web"
+	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+)
+
+// Version is set at build time:
+//
+//	go build -ldflags "-X gitlab.autonubil.net/czeumer/phei/internal/cli.Version=1.2.3"
+var Version = "dev"
+
+// Main runs the phei command with os.Args and exits on failure.
+func Main() {
+	root := &cobra.Command{Use: "phei", Short: "Lets agents report progress to and ask questions of their humans", SilenceUsage: true}
+	root.AddCommand(serveCmd(), tuiCmd(), tokenCmd(), versionCmd())
+	if err := root.Execute(); err != nil {
+		os.Exit(1)
+	}
+}
+
+func tuiCmd() *cobra.Command {
+	var url, tokenFile string
+	cmd := &cobra.Command{
+		Use:   "tui",
+		Short: "Answer questions and follow your agents in the terminal",
+		Long:  "Connects to a phei server as the user of the token in $PHEI_TOKEN or --token-file.",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			token := os.Getenv("PHEI_TOKEN")
+			if tokenFile != "" {
+				b, err := os.ReadFile(tokenFile)
+				if err != nil {
+					return err
+				}
+				token = strings.TrimSpace(string(b))
+			}
+			if token == "" {
+				return errors.New("set PHEI_TOKEN or pass --token-file")
+			}
+			return tui.Run(cmd.Context(), url, token)
+		},
+	}
+	cmd.Flags().StringVar(&url, "url", "http://127.0.0.1:7777", "the phei server")
+	cmd.Flags().StringVar(&tokenFile, "token-file", "", "file holding your access token")
+	return cmd
+}
+
+func versionCmd() *cobra.Command {
+	return &cobra.Command{Use: "version", Short: "Print the version", Run: func(*cobra.Command, []string) {
+		fmt.Println(Version)
+	}}
+}
+
+func tokenCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "token",
+		Short: "Make a new access token and the hash to put in token_sha256",
+		RunE: func(*cobra.Command, []string) error {
+			b := make([]byte, 24)
+			if _, err := rand.Read(b); err != nil {
+				return err
+			}
+			tok := "phei_" + base64.RawURLEncoding.EncodeToString(b)
+			sum := sha256.Sum256([]byte(tok))
+			fmt.Printf("token:        %s\ntoken_sha256: %s\n", tok, hex.EncodeToString(sum[:]))
+			return nil
+		},
+	}
+}
+
+func serveCmd() *cobra.Command {
+	var cfgPath, user string
+	var stdio bool
+	cmd := &cobra.Command{
+		Use:   "serve",
+		Short: "Run phei",
+		Long: "Without --stdio phei serves MCP on <listen>/mcp for any number of sessions; each agent connects with its user's\n" +
+			"bearer token. With --stdio it serves one session on stdin/stdout for --user, and the inbox on <listen> if free.",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return serve(cmd.Context(), cfgPath, stdio, user)
+		},
+	}
+	cmd.Flags().StringVarP(&cfgPath, "config", "c", "phei.yaml", "config file")
+	cmd.Flags().BoolVar(&stdio, "stdio", false, "serve one MCP session on stdin/stdout")
+	cmd.Flags().StringVar(&user, "user", "", "the user of the stdio session (default: the only configured user)")
+	return cmd
+}
+
+func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
+	// stdout is the MCP transport in stdio mode: log to stderr, always.
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return err
+	}
+	if stdio && user == "" {
+		if len(cfg.Users) != 1 {
+			return errors.New("--stdio needs --user when more than one user is configured")
+		}
+		user = cfg.Users[0].ID
+	}
+	if stdio && cfg.User(user) == nil {
+		return fmt.Errorf("unknown user %q", user)
+	}
+
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// The broker needs the drivers and the answer links; the plugin host
+	// needs the broker to hand answers to. Close the loop through b.
+	var b *broker.Broker
+	host := plugins.New(cfg, log, func(ctx context.Context, name string, a driver.Answer) driver.AnswerResult {
+		return b.AnswerResult(ctx, name, a)
+	})
+	defer host.Close()
+	httpSrv := web.New(cfg, host, log)
+	b = broker.New(cfg, host, httpSrv.Link, log)
+	httpSrv.SetBroker(b)
+
+	for _, d := range []driver.Driver{drivers.Inbox{}, drivers.Log{Logger: log.With("driver", "log")}} {
+		if err := host.Register(ctx, d); err != nil {
+			return err
+		}
+	}
+	if err := host.Start(ctx); err != nil {
+		return fmt.Errorf("plugins: %w", err)
+	}
+	if err := restore(b, cfg, stdio, log); err != nil {
+		return err
+	}
+	defer b.Close()
+
+	mcpSrv := mcpserver.New(b, Version, user)
+	shared := mcpSrv.MCP()
+	srv := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           httpSrv.Handler(func(*http.Request) *mcp.Server { return shared }),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	errc := make(chan error, 1)
+	go func() {
+		log.Info("phei listening", "addr", cfg.Listen, "public_url", cfg.PublicURL, "version", Version)
+		errc <- srv.ListenAndServe()
+	}()
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}()
+
+	if stdio {
+		go func() {
+			if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
+				// Another phei holds the port: this session still works,
+				// but answers must come through a channel, not this inbox.
+				log.Warn("inbox not served", "err", err)
+			}
+		}()
+		return mcpSrv.MCP().Run(ctx, &mcp.StdioTransport{})
+	}
+	select {
+	case <-ctx.Done():
+		return nil
+	case err := <-errc:
+		return err
+	}
+}
+
+// restore attaches the state file. A stdio phei whose state file is held by
+// another phei still serves its session, from memory.
+func restore(b *broker.Broker, cfg *config.Config, stdio bool, log *slog.Logger) error {
+	if cfg.StateFile == "" {
+		log.Warn("no state_file: open questions and runs are lost on restart")
+		return nil
+	}
+	st, err := store.Open(cfg.StateFile)
+	if stdio && errors.Is(err, store.ErrLocked) {
+		log.Warn("state kept in memory only: another phei holds the state file (run one `phei serve` for several agents)", "file", cfg.StateFile)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := b.Restore(st); err != nil {
+		st.Close()
+		return err
+	}
+	return nil
+}

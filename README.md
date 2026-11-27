@@ -200,7 +200,7 @@ it matches a configured address.
 ## Quick start
 
 ```sh
-go build -o phei ./cmd/phei
+go install gitlab.autonubil.net/czeumer/phei@latest   # or, in a checkout: go build .
 ./phei token                     # prints a token and its token_sha256
 cp phei.example.yaml phei.yaml   # put the hash under your user
 ./phei serve
