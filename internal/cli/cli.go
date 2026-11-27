@@ -28,6 +28,7 @@ import (
 	"gitlab.autonubil.net/czeumer/phei/internal/mcpserver"
 	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
 	"gitlab.autonubil.net/czeumer/phei/internal/store"
+	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
 	"gitlab.autonubil.net/czeumer/phei/internal/tui"
 	"gitlab.autonubil.net/czeumer/phei/internal/web"
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
@@ -178,7 +179,19 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
 		return b.AnswerResult(ctx, name, a)
 	})
 	defer host.Close()
-	httpSrv := web.New(cfg, host, log)
+	st, err := openState(cfg, stdio, log)
+	if err != nil {
+		return err
+	}
+	var tokenStore tokens.Store
+	if st != nil {
+		tokenStore = st
+	}
+	tok, err := tokens.New(tokenStore, log)
+	if err != nil {
+		return err
+	}
+	httpSrv := web.New(cfg, host, tok, log)
 	b = broker.New(cfg, host, httpSrv.Link, log)
 	httpSrv.SetBroker(b)
 
@@ -190,8 +203,11 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
 	if err := host.Start(ctx); err != nil {
 		return fmt.Errorf("plugins: %w", err)
 	}
-	if err := restore(b, cfg, stdio, log); err != nil {
-		return err
+	if st != nil {
+		if err := b.Restore(st); err != nil {
+			st.Close()
+			return err
+		}
 	}
 	defer b.Close()
 
@@ -231,24 +247,17 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
 	}
 }
 
-// restore attaches the state file. A stdio phei whose state file is held by
-// another phei still serves its session, from memory.
-func restore(b *broker.Broker, cfg *config.Config, stdio bool, log *slog.Logger) error {
+// openState opens the state file, or returns nil to keep state in memory:
+// without a state_file, or for a stdio phei whose file another phei holds.
+func openState(cfg *config.Config, stdio bool, log *slog.Logger) (*store.Bolt, error) {
 	if cfg.StateFile == "" {
-		log.Warn("no state_file: open questions and runs are lost on restart")
-		return nil
+		log.Warn("no state_file: open questions, runs and user tokens are lost on restart")
+		return nil, nil
 	}
 	st, err := store.Open(cfg.StateFile)
 	if stdio && errors.Is(err, store.ErrLocked) {
 		log.Warn("state kept in memory only: another phei holds the state file (run one `phei serve` for several agents)", "file", cfg.StateFile)
-		return nil
+		return nil, nil
 	}
-	if err != nil {
-		return err
-	}
-	if err := b.Restore(st); err != nil {
-		st.Close()
-		return err
-	}
-	return nil
+	return st, err
 }

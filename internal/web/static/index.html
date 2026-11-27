@@ -25,11 +25,15 @@
   .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin-top:8px; } .bar > div { height:100%; background:var(--accent); }
   .s-success { color:var(--ok); } .s-failure, .s-abandoned { color:var(--bad); } .s-active { color:var(--accent); } .high { border-left:3px solid var(--warn); }
   .empty { color:var(--muted); padding:8px 0; } .err { color:var(--bad); margin-top:6px; }
+  nav { display:flex; gap:14px; align-items:baseline; } nav a { color:var(--muted); text-decoration:none; } nav a.on { color:var(--fg); font-weight:600; }
+  .secret { font-family:ui-monospace, monospace; font-size:13px; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px; overflow-x:auto; white-space:pre; }
+  .between { display:flex; justify-content:space-between; gap:8px; align-items:center; } .or { color:var(--muted); font-size:13px; margin:12px 0 4px; }
+  a.btn { display:inline-block; text-decoration:none; } details summary { cursor:pointer; color:var(--muted); font-size:13px; margin-top:12px; }
 </style>
 </head>
 <body>
 <main>
-  <header><h1>phei</h1><span class="meta" id="who"></span></header>
+  <header><nav><h1>phei</h1><a href="#" id="nav-inbox" hidden>Inbox</a><a href="#tokens" id="nav-tokens" hidden>Tokens</a></nav><span class="meta" id="who"></span></header>
   <div id="app"></div>
 </main>
 <script>
@@ -45,13 +49,75 @@ async function api(path, opts = {}) {
   return body;
 }
 
-function loginForm() {
-  app.innerHTML = `<div class="card"><label>Access token</label><input id="tok" type="password" autocomplete="current-password">
-    <div class="row" style="margin-top:10px"><button class="primary" id="go">Log in</button></div><div class="err" id="e"></div></div>`;
+async function loginForm() {
+  document.getElementById('who').textContent = '';
+  ['nav-inbox','nav-tokens'].forEach(id => document.getElementById(id).hidden = true);
+  const opts = await api('/api/auth').catch(() => ({}));
+  const next = encodeURIComponent(location.pathname + location.hash);
+  const tokenForm = `<label>Access token</label><input id="tok" type="password" autocomplete="current-password">
+    <div class="row" style="margin-top:10px"><button id="go">Log in with the token</button></div><div class="err" id="e"></div>`;
+  app.innerHTML = opts.oidc
+    ? `<div class="card"><a class="btn" href="/auth/login?next=${next}"><button class="primary">Log in with ${esc(opts.oidc.name)}</button></a>
+       <details><summary>or use an access token</summary>${tokenForm}</details></div>`
+    : `<div class="card">${tokenForm.replace('<button id="go">', '<button class="primary" id="go">')}</div>`;
   document.getElementById('go').onclick = async () => {
     try { await api('/api/login', { method:'POST', body: JSON.stringify({ token: document.getElementById('tok').value }) }); start(); }
     catch (e) { document.getElementById('e').textContent = e.message; }
   };
+}
+
+const fmtDate = t => t ? new Date(t).toLocaleDateString(undefined, { year:'numeric', month:'short', day:'numeric' }) : '';
+
+// The tokens page: a user's own access tokens for agents, the TUI and scripts.
+async function renderTokens(created) {
+  const list = await api('/api/tokens');
+  app.innerHTML = `<h2>New token</h2><div class="card" id="newtok"></div><h2>Your tokens</h2><div id="toks"></div>`;
+  const box = document.getElementById('newtok');
+  if (created) {
+    const mcp = `claude mcp add --transport http phei ${created.url}/mcp \\\n  --header "Authorization: Bearer ${created.token}"`;
+    box.innerHTML = `<div class="between"><strong>${esc(created.info.name)}</strong><button id="copy">Copy token</button></div>
+      <p class="meta">Copy it now: phei keeps only a fingerprint and cannot show it again.</p>
+      <div class="secret">${esc(created.token)}</div>
+      <label>Claude Code</label><div class="secret">${esc(mcp)}</div>
+      <label>Terminal inbox</label><div class="secret">PHEI_TOKEN=${esc(created.token)} phei tui --url ${esc(created.url)}</div>
+      <div class="row" style="margin-top:10px"><button id="done">Done</button></div>`;
+    document.getElementById('copy').onclick = e => navigator.clipboard.writeText(created.token).then(() => e.target.textContent = 'Copied');
+    document.getElementById('done').onclick = () => renderTokens();
+  } else {
+    box.innerHTML = `<label>Name, e.g. the machine or agent it is for</label><input id="tname" maxlength="100">
+      <label>Expires</label><select id="tdays"><option value="30">in 30 days</option><option value="90" selected>in 90 days</option>
+      <option value="365">in a year</option><option value="0">never</option></select>
+      <div class="row" style="margin-top:10px"><button class="primary" id="mk">Create token</button></div><div class="err" id="te"></div>`;
+    document.getElementById('mk').onclick = async () => {
+      try {
+        const out = await api('/api/tokens', { method:'POST', body: JSON.stringify({ name: document.getElementById('tname').value, days: Number(document.getElementById('tdays').value) }) });
+        renderTokens(out);
+      } catch (e) { document.getElementById('te').textContent = e.message; }
+    };
+  }
+  const toks = document.getElementById('toks');
+  if (!list.length) toks.innerHTML = '<div class="empty">You have no tokens yet.</div>';
+  list.forEach(t => {
+    const el = document.createElement('div');
+    el.className = 'card between';
+    const expired = t.expires && new Date(t.expires) < new Date();
+    el.innerHTML = `<div><strong>${esc(t.name)}</strong> <span class="meta">${esc(t.prefix)}…</span>
+      <div class="meta">created ${fmtDate(t.created)} · ${t.lastUsed ? 'last used ' + ago(t.lastUsed) : 'never used'} ·
+      ${t.expires ? (expired ? '<span class="s-failure">expired</span> ' : 'expires ') + fmtDate(t.expires) : 'does not expire'}</div></div>
+      <button>Revoke</button>`;
+    el.querySelector('button').onclick = async () => {
+      if (!confirm(`Revoke "${t.name}"? Whatever uses it loses access at once.`)) return;
+      await api(`/api/tokens/${t.id}`, { method:'DELETE' }); renderTokens();
+    };
+    toks.append(el);
+  });
+}
+
+function route() {
+  const tokens = location.hash === '#tokens';
+  document.getElementById('nav-inbox').classList.toggle('on', !tokens);
+  document.getElementById('nav-tokens').classList.toggle('on', tokens);
+  return tokens ? renderTokens() : renderInbox();
 }
 
 // Renders the answer controls of a question; submit(value) sends the answer.
@@ -108,6 +174,7 @@ function runCard(r) {
 // Progress events only redraw the work list, so a half-typed answer survives.
 async function renderInbox(part = 'all') {
   const { questions, runs } = await api('/api/inbox');
+  if (location.hash === '#tokens') return;
   if (part === 'all') {
     app.innerHTML = '<h2>Questions</h2><div id="qs"></div><h2>Work</h2><div id="rs"></div><div class="row" style="margin-top:24px"><button id="out">Log out</button></div>';
     document.getElementById('out').onclick = () => api('/api/logout', { method:'POST' }).then(loginForm);
@@ -144,7 +211,9 @@ async function start() {
   try {
     const me = await api('/api/me');
     document.getElementById('who').textContent = me.name || me.id;
-    await renderInbox();
+    ['nav-inbox','nav-tokens'].forEach(id => document.getElementById(id).hidden = false);
+    window.onhashchange = route;
+    await route();
     const es = new EventSource('/api/events');
     ['run.started','run.progress','run.ended'].forEach(t => es.addEventListener(t, () => renderInbox('runs')));
     ['question.asked','question.settled'].forEach(t => es.addEventListener(t, () => renderInbox('questions')));

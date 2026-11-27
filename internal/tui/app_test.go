@@ -36,7 +36,7 @@ func server(t *testing.T) (*httptest.Server, *broker.Broker) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	host := plugins.New(cfg, log, func(context.Context, string, driver.Answer) driver.AnswerResult { return driver.AnswerResult{} })
 	t.Cleanup(host.Close)
-	ws := web.New(cfg, host, log)
+	ws := web.New(cfg, host, nil, log)
 	b := broker.New(cfg, host, ws.Link, log)
 	ws.SetBroker(b)
 	if err := host.Register(context.Background(), drivers.Inbox{}); err != nil {

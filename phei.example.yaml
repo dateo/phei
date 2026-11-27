@@ -22,11 +22,23 @@ defaults:
   # are marked abandoned
   run_grace: 10m
 
+# Log in to the web inbox through an identity provider. Register
+# <public_url>/auth/callback as its redirect URI.
+# oidc:
+#   issuer: https://login.microsoftonline.com/<tenant id>/v2.0
+#   client_id: 00000000-0000-0000-0000-000000000000
+#   client_secret_env: PHEI_OIDC_SECRET
+#   claim: email          # the ID token claim matched against users[].oidc
+#   name: Microsoft       # "Log in with Microsoft"
+
 users:
   - id: alice
     name: Alice
+    # The value of oidc.claim for alice; default: her id.
+    oidc: alice@example.com
     # `phei token` prints a token and this hash. Several tokens are fine,
-    # e.g. one per machine or agent.
+    # e.g. one per machine or agent. Users can also make their own tokens
+    # on the web inbox's Tokens page.
     token_sha256:
       - 0000000000000000000000000000000000000000000000000000000000000000
     # Who alice is on each channel. Answers are only taken from these.

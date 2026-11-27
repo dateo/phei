@@ -87,6 +87,39 @@ either answers with the agent's `default` or reports `expired`.
   file: only one phei can hold it, and a second stdio phei keeps its state in
   memory. For several agents, run one `phei serve`.
 
+## Logging in and tokens
+
+Agents, the TUI and scripts authenticate with a **bearer token**. Every token
+belongs to one user.
+
+- **Users make their own tokens** on the web inbox's *Tokens* page. Each token
+  has a name, an expiry (30 or 90 days, a year, or never) and a "last used"
+  time, and can be revoked. A new token is shown once, together with
+  ready-to-paste commands for Claude Code and the TUI. phei keeps only the
+  token's SHA-256, in the state file.
+- **Tokens in the config** (`token_sha256`, made with `phei token`) suit
+  headless setups. phei reads them at start. `phei token check -c phei.yaml`
+  tells which user a token belongs to.
+
+The web inbox takes a token too, or, with `oidc` configured, a login through
+your identity provider (Entra ID, Keycloak, Authentik, …). The ID token's
+`claim` (default `email`) has to match a configured user's `oidc` value, or
+their id. Only configured users can log in.
+
+```yaml
+oidc:
+  issuer: https://login.microsoftonline.com/<tenant id>/v2.0
+  client_id: <client id>
+  client_secret_env: PHEI_OIDC_SECRET
+  name: Microsoft            # the login button says "Log in with Microsoft"
+users:
+  - id: alice
+    oidc: alice@example.com
+```
+
+Register `<public_url>/auth/callback` as the redirect URI. phei uses the
+authorization code flow with PKCE, and checks state and nonce.
+
 ## Channels
 
 Each channel is a **driver**. The `inbox` and `log` drivers are built in.
@@ -237,6 +270,7 @@ Early. Working:
 - the web inbox with live updates and signed answer links
 - the terminal inbox (`phei tui`) with A2UI surfaces
 - persistence in bbolt, including timeouts, escalations and runs across restarts
+- OIDC login for the web inbox, and tokens users make and revoke themselves
 - the plugin host with hot reload, and the echo example
 - Teams and Outlook (`phei-driver-microsoft`), tested against a simulated Microsoft so far
 

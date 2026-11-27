@@ -29,6 +29,7 @@ import (
 	"gitlab.autonubil.net/czeumer/phei/internal/broker"
 	"gitlab.autonubil.net/czeumer/phei/internal/config"
 	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
+	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
 
@@ -42,19 +43,26 @@ type Server struct {
 	cfg    *config.Config
 	b      *broker.Broker
 	host   *plugins.Host
+	tokens *tokens.Manager
 	log    *slog.Logger
 	secret []byte
+	oidc   *oidcLogin // nil without oidc in the config
 }
 
 // New returns a server. The secret comes from the config, or is random.
-func New(cfg *config.Config, host *plugins.Host, log *slog.Logger) *Server {
+// tok holds the tokens users make themselves.
+func New(cfg *config.Config, host *plugins.Host, tok *tokens.Manager, log *slog.Logger) *Server {
 	secret := []byte(cfg.Secret)
 	if len(secret) == 0 {
 		secret = make([]byte, 32)
 		_, _ = rand.Read(secret)
 		log.Warn("no secret configured: answer links and logins end with this process")
 	}
-	return &Server{cfg: cfg, host: host, log: log, secret: secret}
+	s := &Server{cfg: cfg, host: host, tokens: tok, log: log, secret: secret}
+	if cfg.OIDC != nil {
+		s.oidc = &oidcLogin{cfg: cfg.OIDC, redirect: cfg.PublicURL + "/auth/callback"}
+	}
+	return s
 }
 
 // SetBroker wires the broker (it needs Link, so it is built after the server).
@@ -67,6 +75,12 @@ func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler
 	streamable := mcp.NewStreamableHTTPHandler(mcpServer, &mcp.StreamableHTTPOptions{SessionTimeout: 30 * time.Minute})
 	mux.Handle("/mcp", auth.RequireBearerToken(s.verifyToken, nil)(streamable))
 
+	mux.HandleFunc("GET /api/auth", s.authOptions)
+	mux.HandleFunc("GET /auth/login", s.oidcStart)
+	mux.HandleFunc("GET /auth/callback", s.oidcCallback)
+	mux.HandleFunc("GET /api/tokens", s.authed(s.listTokens))
+	mux.HandleFunc("POST /api/tokens", s.authed(s.createToken))
+	mux.HandleFunc("DELETE /api/tokens/{id}", s.authed(s.revokeToken))
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.HandleFunc("GET /api/me", s.authed(s.me))
@@ -89,8 +103,23 @@ func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler
 	return mux
 }
 
+// userByToken returns the user a bearer token belongs to: one from the
+// config, or one the user made.
+func (s *Server) userByToken(secret string) *config.User {
+	if u := s.cfg.UserByToken(secret); u != nil {
+		return u
+	}
+	if s.tokens == nil {
+		return nil
+	}
+	if t, ok := s.tokens.Lookup(secret); ok {
+		return s.cfg.User(t.User) // nil once the user is gone from the config
+	}
+	return nil
+}
+
 func (s *Server) verifyToken(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
-	u := s.cfg.UserByToken(token)
+	u := s.userByToken(token)
 	if u == nil {
 		return nil, auth.ErrInvalidToken
 	}
@@ -116,7 +145,7 @@ func (s *Server) sign(parts ...string) string {
 // the inbox cookie.
 func (s *Server) principal(r *http.Request) string {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
-		if u := s.cfg.UserByToken(strings.TrimPrefix(h, "Bearer ")); u != nil {
+		if u := s.userByToken(strings.TrimPrefix(h, "Bearer ")); u != nil {
 			return u.ID
 		}
 		return ""
@@ -166,20 +195,30 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	u := s.cfg.UserByToken(in.Token)
+	u := s.userByToken(strings.TrimSpace(in.Token))
 	if u == nil {
 		writeErr(w, http.StatusUnauthorized, "unknown token")
 		return
 	}
-	user := hex.EncodeToString([]byte(u.ID))
-	exp := strconv.FormatInt(time.Now().Add(30*24*time.Hour).Unix(), 10)
-	http.SetCookie(w, &http.Cookie{
-		Name: cookieName, Value: user + "." + exp + "." + s.sign("c", user, exp), Path: "/",
-		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: strings.HasPrefix(s.cfg.PublicURL, "https://"),
-		MaxAge: 30 * 24 * 3600,
-	})
+	s.setSession(w, u.ID)
 	writeJSON(w, map[string]string{"id": u.ID, "name": u.Name})
 }
+
+// sessionTTL is how long a login lasts.
+const sessionTTL = 7 * 24 * time.Hour
+
+// setSession logs the browser in as user.
+func (s *Server) setSession(w http.ResponseWriter, userID string) {
+	user := hex.EncodeToString([]byte(userID))
+	exp := strconv.FormatInt(time.Now().Add(sessionTTL).Unix(), 10)
+	http.SetCookie(w, &http.Cookie{
+		Name: cookieName, Value: user + "." + exp + "." + s.sign("c", user, exp), Path: "/",
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: s.secure(),
+		MaxAge: int(sessionTTL.Seconds()),
+	})
+}
+
+func (s *Server) secure() bool { return strings.HasPrefix(s.cfg.PublicURL, "https://") }
 
 func (s *Server) logout(w http.ResponseWriter, _ *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})

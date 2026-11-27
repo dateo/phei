@@ -54,7 +54,7 @@ func start(t *testing.T) (*httptest.Server, *Server) {
 		return b.AnswerResult(ctx, name, a)
 	})
 	t.Cleanup(host.Close)
-	ws := New(cfg, host, log)
+	ws := New(cfg, host, nil, log)
 	b = broker.New(cfg, host, ws.Link, log)
 	ws.SetBroker(b)
 	if err := host.Register(context.Background(), drivers.Inbox{}); err != nil {

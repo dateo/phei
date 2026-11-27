@@ -10,6 +10,7 @@ import (
 	"go.etcd.io/bbolt"
 
 	"gitlab.autonubil.net/czeumer/phei/internal/broker"
+	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
 )
 
 // schemaVersion is bumped when records change incompatibly.
@@ -19,6 +20,7 @@ var (
 	bucketMeta      = []byte("meta")
 	bucketRuns      = []byte("runs")
 	bucketQuestions = []byte("questions")
+	bucketTokens    = []byte("tokens")
 	keyVersion      = []byte("version")
 )
 
@@ -30,7 +32,10 @@ type Bolt struct {
 	db *bbolt.DB
 }
 
-var _ broker.Store = (*Bolt)(nil)
+var (
+	_ broker.Store = (*Bolt)(nil)
+	_ tokens.Store = (*Bolt)(nil)
+)
 
 // Open opens or creates the state file at path. It fails with ErrLocked if
 // another process holds it, rather than waiting.
@@ -43,7 +48,7 @@ func Open(path string) (*Bolt, error) {
 		return nil, err
 	}
 	err = db.Update(func(tx *bbolt.Tx) error {
-		for _, name := range [][]byte{bucketMeta, bucketRuns, bucketQuestions} {
+		for _, name := range [][]byte{bucketMeta, bucketRuns, bucketQuestions, bucketTokens} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}
@@ -121,6 +126,28 @@ func (s *Bolt) Load() (runs []broker.RunRecord, questions []broker.QuestionRecor
 		})
 	})
 	return runs, questions, err
+}
+
+func (s *Bolt) PutToken(t tokens.Token) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return put(tx.Bucket(bucketTokens), t.ID, t) })
+}
+
+func (s *Bolt) DeleteToken(id string) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return tx.Bucket(bucketTokens).Delete([]byte(id)) })
+}
+
+func (s *Bolt) LoadTokens() (out []tokens.Token, err error) {
+	err = s.db.View(func(tx *bbolt.Tx) error {
+		return tx.Bucket(bucketTokens).ForEach(func(k, v []byte) error {
+			var t tokens.Token
+			if err := json.Unmarshal(v, &t); err != nil {
+				return fmt.Errorf("token %s: %w", k, err)
+			}
+			out = append(out, t)
+			return nil
+		})
+	})
+	return out, err
 }
 
 func (s *Bolt) Close() error { return s.db.Close() }

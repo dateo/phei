@@ -13,6 +13,7 @@ import (
 
 	"gitlab.autonubil.net/czeumer/phei/internal/broker"
 	"gitlab.autonubil.net/czeumer/phei/internal/config"
+	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
 
@@ -277,5 +278,38 @@ func TestSecondProcessIsLockedOut(t *testing.T) {
 	defer a.Close()
 	if _, err := Open(path); !errors.Is(err, ErrLocked) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestTokensPersist(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "phei.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := tokens.New(st, nil)
+	secret, tok, err := m.Create("alice", "laptop", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, _, _ := m.Create("alice", "old", 0)
+	old, _ := m.Lookup(gone)
+	_ = m.Revoke("alice", old.ID)
+	st.Close()
+
+	st, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	m, err = tokens.New(st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := m.Lookup(secret); !ok || got.ID != tok.ID {
+		t.Fatalf("token lost: %v %+v", ok, got)
+	}
+	if _, ok := m.Lookup(gone); ok {
+		t.Fatal("revoked token came back")
 	}
 }

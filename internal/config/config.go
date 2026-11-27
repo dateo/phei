@@ -2,6 +2,7 @@
 package config
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -30,10 +31,28 @@ type Config struct {
 	PluginDir string `yaml:"plugin_dir"`
 	// StateFile is the bbolt database runs and questions are kept in across
 	// restarts. Empty keeps them in memory only.
-	StateFile string         `yaml:"state_file"`
-	Defaults  Defaults       `yaml:"defaults"`
-	Users     []User         `yaml:"users"`
-	Drivers   map[string]any `yaml:"drivers"`
+	StateFile string   `yaml:"state_file"`
+	Defaults  Defaults `yaml:"defaults"`
+	// OIDC, if set, lets users log in to the web inbox with an identity
+	// provider.
+	OIDC    *OIDC          `yaml:"oidc"`
+	Users   []User         `yaml:"users"`
+	Drivers map[string]any `yaml:"drivers"`
+}
+
+// OIDC is an OpenID Connect provider for the web inbox. Its redirect URI
+// is <public_url>/auth/callback.
+type OIDC struct {
+	Issuer          string   `yaml:"issuer"`
+	ClientID        string   `yaml:"client_id"`
+	ClientSecret    string   `yaml:"client_secret"`
+	ClientSecretEnv string   `yaml:"client_secret_env"`
+	Scopes          []string `yaml:"scopes"`
+	// Claim is the ID token claim that identifies the user, matched
+	// against users[].oidc (default: email).
+	Claim string `yaml:"claim"`
+	// Name labels the login button.
+	Name string `yaml:"name"`
 }
 
 // Defaults for questions whose agent did not say.
@@ -53,8 +72,12 @@ type User struct {
 	ID   string `yaml:"id"`
 	Name string `yaml:"name"`
 	// TokenSHA256 are hex SHA-256 hashes of the user's bearer tokens
-	// (`phei token` makes one).
+	// (`phei token` makes one). Users can also make their own in the web
+	// inbox.
 	TokenSHA256 []string `yaml:"token_sha256"`
+	// OIDC is the user's value of oidc.claim (e.g. their mail address);
+	// empty means their id.
+	OIDC string `yaml:"oidc"`
 	// Addresses are the user's identities per driver: a Slack user id, a
 	// mail address, a phone number. Answers are only accepted from these.
 	Addresses map[string]string `yaml:"addresses"`
@@ -115,6 +138,23 @@ func (c *Config) normalize() error {
 	if c.Defaults.RunGrace == 0 {
 		c.Defaults.RunGrace = 10 * time.Minute
 	}
+	if o := c.OIDC; o != nil {
+		if o.ClientSecretEnv != "" {
+			o.ClientSecret = os.Getenv(o.ClientSecretEnv)
+		}
+		if o.Issuer == "" || o.ClientID == "" {
+			return fmt.Errorf("oidc: issuer and client_id are required")
+		}
+		if len(o.Scopes) == 0 {
+			o.Scopes = []string{"openid", "profile", "email"}
+		}
+		if o.Claim == "" {
+			o.Claim = "email"
+		}
+		if o.Name == "" {
+			o.Name = "single sign-on"
+		}
+	}
 	seen := map[string]bool{}
 	for i, u := range c.Users {
 		if u.ID == "" {
@@ -150,6 +190,17 @@ func (c *Config) UserByToken(token string) *User {
 			if subtle.ConstantTimeCompare([]byte(strings.ToLower(h)), []byte(want)) == 1 {
 				return &c.Users[i]
 			}
+		}
+	}
+	return nil
+}
+
+// UserByOIDC returns the user whose oidc value (or id) is v, or nil.
+func (c *Config) UserByOIDC(v string) *User {
+	for i := range c.Users {
+		u := &c.Users[i]
+		if strings.EqualFold(cmp.Or(u.OIDC, u.ID), v) {
+			return u
 		}
 	}
 	return nil
