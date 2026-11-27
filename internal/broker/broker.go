@@ -660,7 +660,20 @@ func (b *Broker) AnswerFromDriver(ctx context.Context, name string, a driver.Ans
 	if u == nil {
 		return QuestionView{}, fmt.Errorf("%w: %s identity %q is no known user", ErrForbidden, key, a.Identity)
 	}
-	return b.Answer(ctx, a.QuestionID, u.ID, via, a.Value)
+	value := a.Value
+	if len(value) == 0 && a.Text != "" {
+		q, err := b.Question(u.ID, a.QuestionID)
+		if err != nil {
+			return QuestionView{}, err
+		}
+		if q.Status != StatusPending {
+			return q, fmt.Errorf("%w: question %s is %s", ErrSettled, q.ID, q.Status)
+		}
+		if value, err = driver.ParseTextAnswer(q.Kind, q.Options, q.Schema, a.Text); err != nil {
+			return q, fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+	}
+	return b.Answer(ctx, a.QuestionID, u.ID, via, value)
 }
 
 // AnswerResult takes a driver's answer like AnswerFromDriver and reports

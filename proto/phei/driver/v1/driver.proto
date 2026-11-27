@@ -182,4 +182,7 @@ message Answer {
   // On an answer from the Answers stream: phei reports how it went with
   // CompleteInbound(token), so the driver can tell the user.
   string token = 6;
+  // What the person typed, for channels without buttons: phei reads it
+  // against the question (see ParseTextAnswer) when value_json is empty.
+  string text = 7;
 }

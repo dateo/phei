@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -142,6 +143,25 @@ func TestFirstAnswerWinsAndClosesEverywhere(t *testing.T) {
 		t.Fatalf("got %+v %+v", v, v.Answer)
 	}
 	eventually(t, func() bool { _, c := ds["chat"].count(); return c == 1 })
+}
+
+func TestTypedAnswers(t *testing.T) {
+	b, _ := setup(t)
+	ctx := context.Background()
+	_, _ = b.OpenSession("s1", "alice", "claude")
+	q, _ := b.Ask(ctx, "s1", AskRequest{Prompt: "where?", Options: []driver.Option{{ID: "stg", Label: "Staging"}, {ID: "prod", Label: "Production"}}})
+	typed := func(text string) (QuestionView, error) {
+		return b.AnswerFromDriver(ctx, "chat", driver.Answer{QuestionID: q.ID, Identity: "U-ALICE", Text: text})
+	}
+	if _, err := typed("3"); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "2. Production") {
+		t.Fatalf("out of range: %v", err)
+	}
+	if v, err := typed("2"); err != nil || string(v.Answer.Value) != `"prod"` {
+		t.Fatalf("by number: %v %+v", err, v.Answer)
+	}
+	if v, err := typed("1"); !errors.Is(err, ErrSettled) || v.Answer == nil || v.Answer.Via != "chat" {
+		t.Fatalf("after settling: %v %+v", err, v)
+	}
 }
 
 func TestStrangersCannotAnswerThroughADriver(t *testing.T) {

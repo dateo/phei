@@ -170,6 +170,9 @@ type Answer struct {
 	// Token, on an answer from the Answers stream, has phei report how it
 	// went through CompleteInbound(Token).
 	Token string `json:"token,omitempty"`
+	// Text is what the person typed, for channels without buttons; phei
+	// reads it against the question (ParseTextAnswer) when Value is empty.
+	Text string `json:"text,omitempty"`
 }
 
 // Driver is a channel.
