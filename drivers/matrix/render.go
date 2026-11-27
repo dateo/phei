@@ -176,6 +176,10 @@ func renderRun(d driver.Delivery) msg {
 	if d.Text != "" {
 		m.line(safe(d.Text), esc(d.Text))
 	}
+	if d.RunID != "" {
+		p, f := marker(d.RunID)
+		m.line(p, f)
+	}
 	return m.trimmed()
 }
 

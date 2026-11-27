@@ -353,10 +353,37 @@ func TestSynapseThroughPhei(t *testing.T) {
 	rev := alice.wait(t, "run", func(ev *event.Event) bool {
 		return strings.Contains(body(ev), "Deploy") && strings.Contains(body(ev), "Running")
 	})
+	stop := alice.wait(t, "offered ⏹", reactionOn(rev.ID, reactStop))
+	status := alice.wait(t, "offered 🔄", reactionOn(rev.ID, reactStatus))
+
+	// The back-channel from Matrix: a reply in the run's thread is a prompt,
+	// 🔄 asks for the status, !stop stops; the agent gets them in order.
+	prompt := alice.replyInThread(t, room, rev.ID, "also run the migrations")
+	alice.wait(t, "✅ on the prompt", reactionOn(prompt, "✅"))
+	alice.react(t, room, rev.ID, reactStatus)
+	alice.wait(t, "status note", inThread(rev.ID, "Asked the agent for its status"))
+	alice.replyInThread(t, room, rev.ID, "!stop")
+	var msgs []broker.Message
+	eventually(t, "messages for the agent", func() bool {
+		msgs = append(msgs, b.TakeMessages("s1", run.ID)...)
+		return len(msgs) >= 3
+	})
+	if msgs[0].Kind != "prompt" || msgs[0].Text != "also run the migrations" || msgs[1].Kind != "status" || msgs[2].Kind != "stop" || msgs[0].From != "alice" {
+		t.Fatalf("the agent got %+v", msgs)
+	}
+
 	if _, err := b.EndRun(ctx, "s1", run.ID, "success", "all green"); err != nil {
 		t.Fatal(err)
 	}
 	alice.wait(t, "run done", editOf(rev.ID, "✅ Done"))
+	alice.wait(t, "⏹ withdrawn", redactionOf(stop.ID))
+	alice.wait(t, "🔄 withdrawn", redactionOf(status.ID))
+	late := alice.replyInThread(t, room, rev.ID, "one more thing")
+	alice.wait(t, "an ended run takes nothing", func(ev *event.Event) bool {
+		m := ev.Content.AsMessage()
+		return ev.Type == event.EventMessage && m.RelatesTo != nil && m.RelatesTo.InReplyTo != nil &&
+			m.RelatesTo.InReplyTo.EventID == late && strings.Contains(m.Body, "has ended")
+	})
 
 	// Alice leaves the DM: the next question comes in a new one.
 	if _, err := alice.cli.LeaveRoom(ctx, room); err != nil {

@@ -1,10 +1,14 @@
 package broker
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
+
+	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
 
 // The back-channel: the human sends an agent session a message, and the
@@ -132,4 +136,35 @@ func (b *Broker) Messages(principal string) []Message {
 	}
 	slices.SortFunc(out, func(a, c Message) int { return c.Created.Compare(a.Created) })
 	return out
+}
+
+// commandFromDriver takes a back-channel message a person sent on a
+// channel (a driver.Answer with Command set): phei maps them to a user by
+// their address, like for an answer, and only the run's owner may message
+// its agent. The errors are for that person to read in the chat.
+func (b *Broker) commandFromDriver(name string, a driver.Answer) driver.AnswerResult {
+	via := cmp.Or(a.Channel, name)
+	key := cmp.Or(a.IdentityKey, via)
+	res := driver.AnswerResult{}
+	u := b.cfg.UserByAddress(key, a.Identity)
+	switch {
+	case u == nil:
+		res.Error = "only the person the agent works for can message it"
+		return res
+	case a.RunID == "":
+		res.Error = "a message for an agent needs its run"
+		return res
+	}
+	_, err := b.SendMessage(u.ID, "", a.RunID, a.Command, a.Text)
+	switch {
+	case err == nil:
+		res.Accepted, res.Status = true, "sent"
+	case errors.Is(err, ErrNotFound):
+		res.Error = "only the person the agent works for can message it"
+	case errors.Is(err, ErrSettled):
+		res.Status, res.Error = "ended", "this run has ended; its agent no longer listens to it"
+	default:
+		res.Error = strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": ")
+	}
+	return res
 }

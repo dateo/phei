@@ -97,6 +97,8 @@ type Driver struct {
 	warned    map[id.RoomID]bool      // encrypted rooms we explained ourselves in
 	questions map[id.EventID]*question
 	byID      map[string]*question
+	runs      map[id.EventID]*runMsg
+	runByID   map[string]*runMsg
 	pending   map[string]pendingAns // token → the answer awaiting phei
 	seen      map[id.EventID]time.Time
 	answers   chan driver.Answer
@@ -111,10 +113,21 @@ type question struct {
 	closed    bool
 }
 
+// runMsg is the message that shows a run; people reply in its thread to
+// prompt the agent, or react to stop it or ask for its status.
+type runMsg struct {
+	runID     string
+	room      id.RoomID
+	event     id.EventID
+	reactions []id.EventID // the bot's offered ⏹ and 🔄
+	ended     bool
+}
+
 type pendingAns struct {
 	room          id.RoomID
 	event, thread id.EventID
 	reaction      bool
+	command       string // for a back-channel message: what was sent
 	at            time.Time
 }
 
@@ -182,6 +195,7 @@ func (d *Driver) Configure(_ context.Context, raw json.RawMessage) error {
 	if d.rooms == nil {
 		d.rooms, d.dms, d.warned = map[id.UserID]id.RoomID{}, map[id.RoomID]bool{}, map[id.RoomID]bool{}
 		d.questions, d.byID = map[id.EventID]*question{}, map[string]*question{}
+		d.runs, d.runByID = map[id.EventID]*runMsg{}, map[string]*runMsg{}
 		d.pending, d.seen = map[string]pendingAns{}, map[id.EventID]time.Time{}
 	}
 	return nil
@@ -297,6 +311,9 @@ func (d *Driver) Deliver(ctx context.Context, del driver.Delivery) (string, erro
 	if err != nil {
 		return "", fmt.Errorf("matrix: %w", err)
 	}
+	if del.Event == driver.EventStart && del.RunID != "" {
+		d.offerRun(ctx, cli, &runMsg{runID: del.RunID, room: room, event: ev})
+	}
 	if del.Event == driver.EventAsk {
 		q := &question{d: del, room: room, event: ev}
 		d.mu.Lock()
@@ -317,7 +334,7 @@ func (d *Driver) Deliver(ctx context.Context, del driver.Delivery) (string, erro
 }
 
 func (d *Driver) Update(ctx context.Context, r string, del driver.Delivery) error {
-	room, ev, _, err := parseRef(r)
+	room, ev, item, err := parseRef(r)
 	if err != nil {
 		return err
 	}
@@ -325,7 +342,50 @@ func (d *Driver) Update(ctx context.Context, r string, del driver.Delivery) erro
 	if err != nil {
 		return err
 	}
+	if strings.HasPrefix(item, "r_") && del.Status != "" && del.Status != "active" {
+		d.endRun(ctx, cli, item)
+	}
 	return edit(ctx, cli, room, ev, render(del))
+}
+
+// Reactions the bot offers under a run, and what clicking them sends.
+const (
+	reactStop   = "⏹️"
+	reactStatus = "🔄"
+)
+
+// offerRun remembers a run's message and puts ⏹ and 🔄 under it.
+func (d *Driver) offerRun(ctx context.Context, cli *mautrix.Client, r *runMsg) {
+	d.mu.Lock()
+	d.runs[r.event], d.runByID[r.runID] = r, r
+	d.mu.Unlock()
+	for _, key := range []string{reactStop, reactStatus} {
+		resp, err := cli.SendReaction(ctx, r.room, r.event, key)
+		if err != nil {
+			logf("could not offer %s: %v", key, err)
+			return
+		}
+		d.mu.Lock()
+		r.reactions = append(r.reactions, resp.EventID)
+		d.mu.Unlock()
+	}
+}
+
+// endRun withdraws what the bot offered under an ended run.
+func (d *Driver) endRun(ctx context.Context, cli *mautrix.Client, runID string) {
+	d.mu.Lock()
+	r, ok := d.runByID[runID]
+	var offered []id.EventID
+	if ok {
+		r.ended = true
+		offered, r.reactions = r.reactions, nil
+	}
+	d.mu.Unlock()
+	for _, re := range offered {
+		if _, err := cli.RedactEvent(ctx, r.room, re); err != nil {
+			logf("could not withdraw a reaction: %v", err)
+		}
+	}
 }
 
 func (d *Driver) Close(ctx context.Context, r string, c driver.Close) error {
@@ -419,7 +479,8 @@ func (d *Driver) cur() *mautrix.Client {
 	return d.cli
 }
 
-var questionMarker = regexp.MustCompile(`phei (q_[0-9a-f]+)`)
+// itemMarker finds the question or run a message of the bot's shows.
+var itemMarker = regexp.MustCompile(`phei ((?:q|r)_[0-9a-f]+)`)
 
 // fresh reports whether ev is one to handle: not the bot's own, not from
 // the first sync (history), not seen before.
@@ -461,12 +522,64 @@ func (d *Driver) onMessage(ctx context.Context, ev *event.Event) {
 	if text == "" {
 		return
 	}
+	if runID, root := d.runThread(ctx, ev, m); runID != "" {
+		cmd, prompt := command(text)
+		d.hand(ctx, driver.Answer{Command: cmd, RunID: runID, Identity: string(ev.Sender), Text: prompt},
+			pendingAns{room: ev.RoomID, event: ev.ID, thread: root, command: cmd})
+		return
+	}
 	qid, thread := d.questionFor(ctx, ev, m)
 	if qid == "" {
 		return
 	}
 	d.hand(ctx, driver.Answer{QuestionID: qid, Identity: string(ev.Sender), Text: text},
 		pendingAns{room: ev.RoomID, event: ev.ID, thread: thread})
+}
+
+// command reads a message in a run's thread: !stop and !status are those
+// commands, anything else is a prompt for the agent.
+func command(text string) (cmd, prompt string) {
+	switch strings.ToLower(strings.TrimSpace(text)) {
+	case "!stop", "/stop":
+		return driver.CommandStop, ""
+	case "!status", "/status":
+		return driver.CommandStatus, ""
+	}
+	return driver.CommandPrompt, text
+}
+
+// runThread is the run a message is about: the run whose message is the
+// root of its thread, or the one it replies to.
+func (d *Driver) runThread(ctx context.Context, ev *event.Event, m *event.MessageEventContent) (runID string, root id.EventID) {
+	rel := m.RelatesTo
+	if rel == nil {
+		return "", ""
+	}
+	var target id.EventID
+	switch {
+	case rel.Type == event.RelThread:
+		target = rel.EventID
+	case rel.InReplyTo != nil:
+		target = rel.InReplyTo.EventID
+	}
+	if target == "" {
+		return "", ""
+	}
+	if kind, item := d.itemOf(ctx, ev.RoomID, target); kind == "r" {
+		return item, target
+	}
+	return "", ""
+}
+
+// reactionCommand is what a reaction on a run's message sends, if anything.
+func reactionCommand(key string) string {
+	switch strings.ReplaceAll(key, "\ufe0f", "") {
+	case "⏹", "🛑", "✋":
+		return driver.CommandStop
+	case "🔄", "🔁", "❓", "❔":
+		return driver.CommandStatus
+	}
+	return ""
 }
 
 func (d *Driver) onReaction(ctx context.Context, ev *event.Event) {
@@ -483,8 +596,20 @@ func (d *Driver) onReaction(ctx context.Context, ev *event.Event) {
 			return
 		}
 		qid = q.d.QuestionID
-	} else if qid = d.questionOf(ctx, ev.RoomID, r.RelatesTo.EventID); qid == "" {
-		return
+	} else {
+		kind, item := d.itemOf(ctx, ev.RoomID, r.RelatesTo.EventID)
+		if kind == "r" {
+			// Other reactions on a run are just reactions.
+			if cmd := reactionCommand(r.RelatesTo.Key); cmd != "" {
+				d.hand(ctx, driver.Answer{Command: cmd, RunID: item, Identity: string(ev.Sender)},
+					pendingAns{room: ev.RoomID, event: ev.ID, thread: r.RelatesTo.EventID, reaction: true, command: cmd})
+			}
+			return
+		}
+		if kind != "q" {
+			return
+		}
+		qid = item
 	}
 	d.hand(ctx, driver.Answer{QuestionID: qid, Identity: string(ev.Sender), Text: reactionText(r.RelatesTo.Key)},
 		pendingAns{room: ev.RoomID, event: ev.ID, thread: r.RelatesTo.EventID, reaction: true})
@@ -588,7 +713,7 @@ func (d *Driver) questionFor(ctx context.Context, ev *event.Event, m *event.Mess
 			target = rel.InReplyTo.EventID
 		}
 		if target != "" {
-			if qid := d.questionOf(ctx, ev.RoomID, target); qid != "" {
+			if kind, qid := d.itemOf(ctx, ev.RoomID, target); kind == "q" {
 				return qid, target
 			}
 		}
@@ -608,36 +733,42 @@ func (d *Driver) questionFor(ctx context.Context, ev *event.Event, m *event.Mess
 	case len(open) > 1:
 		d.say(ctx, ev.RoomID, "", ev.ID, "Several questions are open; please reply in the thread of the one you are answering.")
 	case dm:
-		d.say(ctx, ev.RoomID, "", ev.ID, "No question is open here right now. I only pass on answers to your agents' questions.")
+		d.say(ctx, ev.RoomID, "", ev.ID, "No question is open here right now. To message an agent, reply in the thread of its run "+
+			"(or react ⏹ to stop it, 🔄 for its status).")
 	}
 	return "", ""
 }
 
-// questionOf is the question event ev asks, if it is one of the bot's: one
-// it remembers, or (after a restart) one whose text carries the marker.
-func (d *Driver) questionOf(ctx context.Context, room id.RoomID, ev id.EventID) string {
+// itemOf says what the bot's message ev shows: a question ("q", its id)
+// or a run ("r", its id), or neither (""). It knows the ones it sent, and
+// after a restart finds the marker in the message's text.
+func (d *Driver) itemOf(ctx context.Context, room id.RoomID, ev id.EventID) (kind, item string) {
 	d.mu.Lock()
-	q, ok := d.questions[ev]
+	q, isQ := d.questions[ev]
+	r, isR := d.runs[ev]
 	d.mu.Unlock()
-	if ok {
-		return q.d.QuestionID
+	switch {
+	case isQ:
+		return "q", q.d.QuestionID
+	case isR:
+		return "r", r.runID
 	}
 	cli := d.cur()
 	if cli == nil {
-		return ""
+		return "", ""
 	}
 	parent, err := fetch(ctx, cli, room, ev)
 	if err != nil || parent.Sender != id.UserID(d.cfg.UserID) {
-		return ""
+		return "", ""
 	}
 	pm := parent.Content.AsMessage()
-	if pm == nil {
-		return ""
+	if pm == nil || (pm.RelatesTo != nil && pm.RelatesTo.Type == event.RelReplace) {
+		return "", ""
 	}
-	if sub := questionMarker.FindStringSubmatch(pm.Body); sub != nil {
-		return sub[1]
+	if sub := itemMarker.FindStringSubmatch(pm.Body); sub != nil {
+		return sub[1][:1], sub[1]
 	}
-	return ""
+	return "", ""
 }
 
 func (d *Driver) say(ctx context.Context, room id.RoomID, thread, replyTo id.EventID, text string) {
@@ -668,6 +799,10 @@ func (d *Driver) CompleteInbound(ctx context.Context, token string, results []dr
 		return driver.InboundResponse{}, nil
 	}
 	res := results[0]
+	if p.command != "" {
+		d.completeCommand(ctx, cli, p, res)
+		return driver.InboundResponse{}, nil
+	}
 	var text string
 	switch {
 	case res.Accepted:
@@ -696,4 +831,28 @@ func newToken() string {
 	var b [12]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+// completeCommand tells the person how phei took their message for an
+// agent: a ✅ on a prompt, a note in the run's thread for a reaction, or
+// why not.
+func (d *Driver) completeCommand(ctx context.Context, cli *mautrix.Client, p pendingAns, res driver.AnswerResult) {
+	if !res.Accepted {
+		reply := p.event
+		if p.reaction {
+			reply = ""
+		}
+		d.say(ctx, p.room, p.thread, reply, "phei did not pass that on: "+res.Error)
+		return
+	}
+	switch {
+	case !p.reaction:
+		if _, err := cli.SendReaction(ctx, p.room, p.event, "✅"); err != nil {
+			logf("could not react: %v", err)
+		}
+	case p.command == driver.CommandStop:
+		d.say(ctx, p.room, p.thread, "", "⏹ Asked the agent to stop. It sees this with its next phei call.")
+	default:
+		d.say(ctx, p.room, p.thread, "", "🔄 Asked the agent for its status. It answers by updating this run.")
+	}
 }

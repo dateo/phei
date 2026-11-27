@@ -173,7 +173,21 @@ type Answer struct {
 	// Text is what the person typed, for channels without buttons; phei
 	// reads it against the question (ParseTextAnswer) when Value is empty.
 	Text string `json:"text,omitempty"`
+	// Command, instead of an answer, is a message from the person for the
+	// agent behind RunID over the back-channel: CommandStop, CommandPrompt
+	// (Text is the prompt) or CommandStatus. QuestionID stays empty; phei
+	// checks the sender owns the run, and reports how it went like for an
+	// answer (Accepted, or Error).
+	Command string `json:"command,omitempty"`
+	RunID   string `json:"runId,omitempty"`
 }
+
+// Commands an Answer can carry instead of an answer.
+const (
+	CommandStop   = "stop"
+	CommandPrompt = "prompt"
+	CommandStatus = "status"
+)
 
 // Driver is a channel.
 type Driver interface {

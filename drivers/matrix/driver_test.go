@@ -161,3 +161,35 @@ func TestRefs(t *testing.T) {
 		t.Fatal("a bad ref parsed")
 	}
 }
+
+func TestRunCommands(t *testing.T) {
+	for text, want := range map[string][2]string{
+		"!stop":                {driver.CommandStop, ""},
+		" /STATUS ":            {driver.CommandStatus, ""},
+		"also run the tests":   {driver.CommandPrompt, "also run the tests"},
+		"stop doing that, pls": {driver.CommandPrompt, "stop doing that, pls"},
+	} {
+		if cmd, prompt := command(text); cmd != want[0] || prompt != want[1] {
+			t.Errorf("%q: %s %q", text, cmd, prompt)
+		}
+	}
+	for key, want := range map[string]string{
+		reactStop: driver.CommandStop, "⏹": driver.CommandStop, "🛑": driver.CommandStop,
+		reactStatus: driver.CommandStatus, "❓": driver.CommandStatus, "👍": "", "🎉": "",
+	} {
+		if got := reactionCommand(key); got != want {
+			t.Errorf("%q: got %q, want %q", key, got, want)
+		}
+	}
+}
+
+func TestRunMessagesCarryTheirMarker(t *testing.T) {
+	m := render(driver.Delivery{Event: driver.EventStart, RunID: "r_0a1b", Title: "Deploy", Session: driver.Session{Agent: "claude-code"}})
+	if sub := itemMarker.FindStringSubmatch(m.body); sub == nil || sub[1] != "r_0a1b" {
+		t.Fatalf("no run marker in %q", m.body)
+	}
+	q := render(driver.Delivery{Event: driver.EventAsk, QuestionID: "q_77", Text: "?"})
+	if sub := itemMarker.FindStringSubmatch(q.body); sub == nil || sub[1] != "q_77" {
+		t.Fatalf("no question marker in %q", q.body)
+	}
+}

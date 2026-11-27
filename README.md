@@ -235,6 +235,13 @@ A driver that takes callbacks **must verify them** (Teams' bearer JWT, Slack's
 signing secret, …). phei trusts the identity a driver reports, and then only if
 it matches a configured address.
 
+A driver can also pass on messages from people **to their agents** (see
+[Talking back to agents](#talking-back-to-agents)): an `Answer` with `Command`
+(`stop`, `prompt` with `Text`, or `status`) and the `RunID` it is for, instead
+of a `QuestionID`. phei maps the sender like for an answer, accepts it only from
+the run's owner and only while the run is active, and reports how it went
+through `CompleteInbound`, with an `Error` meant for the person to read.
+
 ## Quick start
 
 ```sh
@@ -288,7 +295,9 @@ sessions started after it; running sessions keep the instructions they got.
 ### Talking back to agents
 
 From the web inbox you can reach a running agent: on its run, or on a
-connected agent session, press **Status?**, **Stop** or **Prompt…**.
+connected agent session, press **Status?**, **Stop** or **Prompt…**. On Matrix
+you do it on the run's message: reply in its thread to prompt, react ⏹ to stop
+or 🔄 for the status ([docs/matrix.md](docs/matrix.md#talking-to-agents)).
 
 | Message | The agent… |
 |---|---|
