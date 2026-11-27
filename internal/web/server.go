@@ -29,7 +29,9 @@ import (
 	"gitlab.autonubil.net/czeumer/phei/internal/broker"
 	"gitlab.autonubil.net/czeumer/phei/internal/config"
 	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
+	"gitlab.autonubil.net/czeumer/phei/internal/settings"
 	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
+	"gitlab.autonubil.net/czeumer/phei/internal/usage"
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
 
@@ -40,13 +42,17 @@ const cookieName = "phei"
 
 // Server is the HTTP server.
 type Server struct {
-	cfg    *config.Config
-	b      *broker.Broker
-	host   *plugins.Host
-	tokens *tokens.Manager
-	log    *slog.Logger
-	secret []byte
-	oidc   *oidcLogin // nil without oidc in the config
+	cfg      *config.Config
+	b        *broker.Broker
+	host     *plugins.Host
+	tokens   *tokens.Manager
+	settings *settings.Manager // nil: everyone has the defaults
+	usage    *usage.Manager    // nil: no usage reports
+	log      *slog.Logger
+	secret   []byte
+	oidc     *oidcLogin // nil without oidc in the config
+	// mcpWrap wraps the MCP handler inside the token check (session revival).
+	mcpWrap func(http.Handler) http.Handler
 }
 
 // New returns a server. The secret comes from the config, or is random.
@@ -65,6 +71,15 @@ func New(cfg *config.Config, host *plugins.Host, tok *tokens.Manager, log *slog.
 	return s
 }
 
+// SetMCPWrap wraps the streamable HTTP handler, inside the token check.
+func (s *Server) SetMCPWrap(f func(http.Handler) http.Handler) { s.mcpWrap = f }
+
+// SetUsage wires usage reports.
+func (s *Server) SetUsage(m *usage.Manager) { s.usage = m }
+
+// SetSettings wires the users' settings.
+func (s *Server) SetSettings(m *settings.Manager) { s.settings = m }
+
 // SetBroker wires the broker (it needs Link, so it is built after the server).
 func (s *Server) SetBroker(b *broker.Broker) { s.b = b }
 
@@ -73,7 +88,11 @@ func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler
 	mux := http.NewServeMux()
 
 	streamable := mcp.NewStreamableHTTPHandler(mcpServer, &mcp.StreamableHTTPOptions{SessionTimeout: 30 * time.Minute})
-	mux.Handle("/mcp", auth.RequireBearerToken(s.verifyToken, nil)(streamable))
+	var mcpHandler http.Handler = streamable
+	if s.mcpWrap != nil {
+		mcpHandler = s.mcpWrap(streamable)
+	}
+	mux.Handle("/mcp", auth.RequireBearerToken(s.verifyToken, nil)(mcpHandler))
 
 	mux.HandleFunc("GET /api/auth", s.authOptions)
 	mux.HandleFunc("GET /auth/login", s.oidcStart)
@@ -81,6 +100,9 @@ func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler
 	mux.HandleFunc("GET /api/tokens", s.authed(s.listTokens))
 	mux.HandleFunc("POST /api/tokens", s.authed(s.createToken))
 	mux.HandleFunc("DELETE /api/tokens/{id}", s.authed(s.revokeToken))
+	mux.HandleFunc("PUT /api/settings", s.authed(s.putSettings))
+	mux.HandleFunc("POST /api/usage", s.authed(s.reportUsage))
+	mux.HandleFunc("GET /api/usage", s.authed(s.usageSummary))
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.HandleFunc("GET /api/me", s.authed(s.me))
@@ -89,6 +111,7 @@ func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler
 	mux.HandleFunc("GET /api/sessions", s.authed(s.sessions))
 	mux.HandleFunc("GET /api/drivers", s.authed(s.drivers))
 	mux.HandleFunc("POST /api/questions/{id}/answer", s.authed(s.answer))
+	mux.HandleFunc("POST /api/messages", s.authed(s.sendMessage))
 	mux.HandleFunc("GET /api/link/{id}", s.linkQuestion)
 	mux.HandleFunc("POST /api/link/{id}/answer", s.linkAnswer)
 	// Channels call back with GET (verification handshakes) and POST.
@@ -227,12 +250,106 @@ func (s *Server) logout(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) me(w http.ResponseWriter, _ *http.Request, p string) {
 	u := s.cfg.User(p)
-	writeJSON(w, map[string]string{"id": u.ID, "name": u.Name})
+	writeJSON(w, map[string]any{"id": u.ID, "name": u.Name, "question_mode": s.settings.Get(p).QuestionMode})
+}
+
+// reportUsage takes a usage report from a hook or script (cumulative per
+// client_session and model; see package usage).
+func (s *Server) reportUsage(w http.ResponseWriter, r *http.Request, p string) {
+	if s.usage == nil {
+		writeErr(w, http.StatusNotImplemented, "usage reports are not available on this server")
+		return
+	}
+	var in usage.Report
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "send a usage report as JSON")
+		return
+	}
+	rec, err := s.usage.Add(p, "", in)
+	if errors.Is(err, usage.ErrInvalid) {
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err != nil {
+		s.log.Error("usage not saved", "user", p, "err", err)
+		writeErr(w, http.StatusInternalServerError, "the report could not be saved")
+		return
+	}
+	writeJSON(w, rec.Report)
+}
+
+// usageSummary sums the user's usage of the last ?days (default 30).
+func (s *Server) usageSummary(w http.ResponseWriter, r *http.Request, p string) {
+	if s.usage == nil {
+		writeErr(w, http.StatusNotImplemented, "usage reports are not available on this server")
+		return
+	}
+	days := 30
+	if d, err := strconv.Atoi(r.URL.Query().Get("days")); err == nil && d > 0 && d <= 400 {
+		days = d
+	}
+	writeJSON(w, s.usage.Summarize(p, time.Now().Add(-time.Duration(days)*24*time.Hour)))
+}
+
+// putSettings changes the user's own settings.
+func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, p string) {
+	if s.settings == nil {
+		writeErr(w, http.StatusNotImplemented, "settings are not available on this server")
+		return
+	}
+	var in struct {
+		QuestionMode string `json:"question_mode"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "send {\"question_mode\": \"mirror\" | \"phei\" | \"local\"}")
+		return
+	}
+	st, err := s.settings.SetQuestionMode(p, in.QuestionMode)
+	if errors.Is(err, settings.ErrInvalid) {
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err != nil {
+		s.log.Error("settings not saved", "user", p, "err", err)
+		writeErr(w, http.StatusInternalServerError, "the settings could not be saved")
+		return
+	}
+	s.log.Info("settings changed", "user", p, "question_mode", st.QuestionMode)
+	writeJSON(w, st)
 }
 
 func (s *Server) inbox(w http.ResponseWriter, _ *http.Request, p string) {
 	qs, runs := s.b.Inbox(p)
-	writeJSON(w, map[string]any{"questions": nonNil(qs), "runs": nonNil(runs)})
+	var open []broker.Session
+	for _, ss := range s.b.Sessions(p) {
+		if !ss.Closed {
+			open = append(open, ss)
+		}
+	}
+	writeJSON(w, map[string]any{"questions": nonNil(qs), "runs": nonNil(runs), "sessions": nonNil(open), "messages": nonNil(s.b.Messages(p))})
+}
+
+// sendMessage sends an agent session (or the session of a run) a message
+// over the back-channel: stop, prompt or status.
+func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request, p string) {
+	var in struct {
+		Kind      string `json:"kind"`
+		Text      string `json:"text"`
+		SessionID string `json:"session_id"`
+		RunID     string `json:"run_id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&in); err != nil || (in.SessionID == "") == (in.RunID == "") {
+		writeErr(w, http.StatusBadRequest, "send {\"kind\": \"stop\" | \"prompt\" | \"status\", \"text\": ..., and \"session_id\" or \"run_id\"}")
+		return
+	}
+	m, err := s.b.SendMessage(p, in.SessionID, in.RunID, in.Kind, in.Text)
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	s.log.Info("message to agent", "user", p, "kind", m.Kind, "session", m.SessionID, "run", m.RunID)
+	w.WriteHeader(http.StatusAccepted)
+	writeJSON(w, m)
 }
 
 func (s *Server) sessions(w http.ResponseWriter, _ *http.Request, p string) {

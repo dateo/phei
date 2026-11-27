@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,7 +43,7 @@ func server(t *testing.T) (*httptest.Server, *broker.Broker) {
 	if err := host.Register(context.Background(), drivers.Inbox{}); err != nil {
 		t.Fatal(err)
 	}
-	m := mcpserver.New(b, "test", "").MCP()
+	m := mcpserver.New(b, "test", "", nil).MCP()
 	ts := httptest.NewServer(ws.Handler(func(*http.Request) *mcp.Server { return m }))
 	t.Cleanup(ts.Close)
 	return ts, b
@@ -112,5 +113,60 @@ func TestTUIAnswersAQuestion(t *testing.T) {
 	}
 	if m.focused || len(m.inbox.Questions) != 0 {
 		t.Fatalf("after answering: focused=%v open=%d", m.focused, len(m.inbox.Questions))
+	}
+}
+
+func TestEventsComeBackAfterAnOutage(t *testing.T) {
+	real, _ := server(t)
+	var up atomic.Bool
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up.Load() {
+			http.Error(w, "phei is restarting", http.StatusServiceUnavailable)
+			return
+		}
+		// Hand over to the running phei.
+		req, _ := http.NewRequestWithContext(r.Context(), r.Method, real.URL+r.URL.RequestURI(), r.Body)
+		req.Header = r.Header.Clone()
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		w.WriteHeader(resp.StatusCode)
+		buf := make([]byte, 4096)
+		for {
+			n, err := resp.Body.Read(buf)
+			if n > 0 {
+				_, _ = w.Write(buf[:n])
+				w.(http.Flusher).Flush()
+			}
+			if err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(front.Close)
+
+	c := &Client{BaseURL: front.URL, Token: "tok", HTTP: http.DefaultClient}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	states := make(chan error, 16)
+	go c.Events(ctx, func(broker.Event) {}, func(err error) { states <- err })
+
+	if err := <-states; err == nil {
+		t.Fatal("connected to a server that is down")
+	}
+	up.Store(true)
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case err := <-states:
+			if err == nil {
+				return // back
+			}
+		case <-deadline:
+			t.Fatal("no reconnect")
+		}
 	}
 }
