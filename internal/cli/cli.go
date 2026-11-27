@@ -27,9 +27,11 @@ import (
 	"gitlab.autonubil.net/czeumer/phei/internal/drivers"
 	"gitlab.autonubil.net/czeumer/phei/internal/mcpserver"
 	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
+	"gitlab.autonubil.net/czeumer/phei/internal/settings"
 	"gitlab.autonubil.net/czeumer/phei/internal/store"
 	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
 	"gitlab.autonubil.net/czeumer/phei/internal/tui"
+	"gitlab.autonubil.net/czeumer/phei/internal/usage"
 	"gitlab.autonubil.net/czeumer/phei/internal/web"
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
@@ -42,42 +44,100 @@ var Version = "dev"
 // Main runs the phei command with os.Args and exits on failure.
 func Main() {
 	root := &cobra.Command{Use: "phei", Short: "Lets agents report progress to and ask questions of their humans", SilenceUsage: true}
-	root.AddCommand(serveCmd(), tuiCmd(), tokenCmd(), versionCmd())
+	root.AddCommand(serveCmd(), tuiCmd(), settingsCmd(), usageCmd(), tokenCmd(), versionCmd())
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}
 }
 
+// clientFlags are how the commands that talk to a running phei (tui,
+// settings) find it and authenticate.
+type clientFlags struct {
+	url, tokenFile, envFile string
+}
+
+func (f *clientFlags) add(cmd *cobra.Command) {
+	cmd.Flags().StringVar(&f.url, "url", "http://127.0.0.1:7777", "the phei server")
+	cmd.Flags().StringVar(&f.tokenFile, "token-file", "", "file holding your access token")
+	cmd.Flags().StringVar(&f.envFile, "env-file", ".env", "the .env holding PHEI_TOKEN and PHEI_URL, as `phei token` writes it")
+}
+
+// resolve returns the server and token: --url, else $PHEI_URL or the env
+// file; --token-file, else $PHEI_TOKEN or the env file.
+func (f *clientFlags) resolve(cmd *cobra.Command) (url, token string, err error) {
+	env := cmp.Or(f.envFile, ".env")
+	url = f.url
+	if !cmd.Flags().Changed("url") {
+		url = cmp.Or(os.Getenv(envURL), readEnv(env, envURL), url)
+	}
+	token = cleanToken(cmp.Or(os.Getenv(envToken), readEnv(env, envToken)))
+	if f.tokenFile != "" {
+		b, err := os.ReadFile(f.tokenFile)
+		if err != nil {
+			return "", "", err
+		}
+		token = cleanToken(string(b))
+	}
+	if token == "" {
+		return "", "", errors.New("set PHEI_TOKEN (or put it in ./.env, as `phei token` does) or pass --token-file")
+	}
+	return url, token, nil
+}
+
 func tuiCmd() *cobra.Command {
-	var url, tokenFile string
+	var f clientFlags
 	cmd := &cobra.Command{
 		Use:   "tui",
 		Short: "Answer questions and follow your agents in the terminal",
 		Long: "Connects to a phei server as the user of the token in $PHEI_TOKEN, ./.env or --token-file.\n" +
 			"The server is --url, else $PHEI_URL or the one in ./.env.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			token := cleanToken(os.Getenv(envToken))
-			if token == "" {
-				token = readEnv(".env", envToken)
-			}
-			if !cmd.Flags().Changed("url") {
-				url = cmp.Or(os.Getenv(envURL), readEnv(".env", envURL), url)
-			}
-			if tokenFile != "" {
-				b, err := os.ReadFile(tokenFile)
-				if err != nil {
-					return err
-				}
-				token = cleanToken(string(b))
-			}
-			if token == "" {
-				return errors.New("set PHEI_TOKEN (or put it in ./.env, as `phei token` does) or pass --token-file")
+			url, token, err := f.resolve(cmd)
+			if err != nil {
+				return err
 			}
 			return tui.Run(cmd.Context(), url, token)
 		},
 	}
-	cmd.Flags().StringVar(&url, "url", "http://127.0.0.1:7777", "the phei server")
-	cmd.Flags().StringVar(&tokenFile, "token-file", "", "file holding your access token")
+	f.add(cmd)
+	return cmd
+}
+
+func settingsCmd() *cobra.Command {
+	var f clientFlags
+	cmd := &cobra.Command{
+		Use:   "settings [question-mode mirror|phei|local]",
+		Short: "Show or change your settings on a phei server",
+		Long: "Without arguments, shows your settings. `question-mode` sets how your agents' questions reach you:\n" +
+			"  mirror  ask in the agent's own UI and through phei; the first answer wins (default)\n" +
+			"  phei    ask only through phei, e.g. for work nobody watches locally\n" +
+			"  local   ask only in the agent's own UI; phei gets progress reports\n" +
+			"A new mode applies to agent sessions started after the change.",
+		Args: cobra.RangeArgs(0, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			url, token, err := f.resolve(cmd)
+			if err != nil {
+				return err
+			}
+			c := &tui.Client{BaseURL: strings.TrimSuffix(url, "/"), Token: token, HTTP: &http.Client{Timeout: 15 * time.Second}}
+			switch {
+			case len(args) == 0:
+			case len(args) == 2 && args[0] == "question-mode":
+				if err := c.SetQuestionMode(cmd.Context(), args[1]); err != nil {
+					return err
+				}
+			default:
+				return errors.New("usage: phei settings [question-mode mirror|phei|local]")
+			}
+			me, err := c.Me(cmd.Context())
+			if err != nil {
+				return err
+			}
+			fmt.Printf("user:          %s\nquestion-mode: %s\n", me.ID, me.QuestionMode)
+			return nil
+		},
+	}
+	f.add(cmd)
 	return cmd
 }
 
@@ -230,7 +290,25 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
 	if err != nil {
 		return err
 	}
+	var settingsStore settings.Store
+	if st != nil {
+		settingsStore = st
+	}
+	set, err := settings.New(settingsStore)
+	if err != nil {
+		return err
+	}
+	var usageStore usage.Store
+	if st != nil {
+		usageStore = st
+	}
+	use, err := usage.New(usageStore)
+	if err != nil {
+		return err
+	}
 	httpSrv := web.New(cfg, host, tok, log)
+	httpSrv.SetSettings(set)
+	httpSrv.SetUsage(use)
 	b = broker.New(cfg, host, httpSrv.Link, log)
 	httpSrv.SetBroker(b)
 
@@ -250,11 +328,20 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
 	}
 	defer b.Close()
 
-	mcpSrv := mcpserver.New(b, Version, user)
-	shared := mcpSrv.MCP()
+	// Each user's sessions get the instructions of their question mode.
+	mcpSrv := mcpserver.New(b, Version, user, func(u string) string { return set.Get(u).QuestionMode })
+	mcpSrv.SetUsage(use)
+	if st != nil {
+		// Agents keep their MCP sessions across phei restarts.
+		mcpSrv.OnReviveError(func(err error) { log.Warn("mcp session not revived", "err", err) })
+		httpSrv.SetMCPWrap(func(h http.Handler) http.Handler { return mcpSrv.Revive(h, st) })
+		if n, err := st.PruneSessions(time.Now().Add(-30 * 24 * time.Hour)); err == nil && n > 0 {
+			log.Info("forgot old mcp sessions", "count", n)
+		}
+	}
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           httpSrv.Handler(func(*http.Request) *mcp.Server { return shared }),
+		Handler:           httpSrv.Handler(mcpSrv.HTTPFactory()),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	errc := make(chan error, 1)

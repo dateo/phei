@@ -43,6 +43,7 @@ type Broker struct {
 	runs      map[string]*run
 	questions map[string]*question
 	subs      map[string]map[chan Event]struct{}
+	messages  []*Message // the back-channel, see messages.go
 
 	// Persistence (persist.go): saves feeds the writer while a store is
 	// attached; nil means state lives in memory only.
@@ -679,6 +680,9 @@ func (b *Broker) AnswerFromDriver(ctx context.Context, name string, a driver.Ans
 // AnswerResult takes a driver's answer like AnswerFromDriver and reports
 // how it went, for the driver to tell the user.
 func (b *Broker) AnswerResult(ctx context.Context, name string, a driver.Answer) driver.AnswerResult {
+	if a.Command != "" {
+		return b.commandFromDriver(name, a)
+	}
 	v, err := b.AnswerFromDriver(ctx, name, a)
 	res := driver.AnswerResult{QuestionID: a.QuestionID, Accepted: err == nil, Status: v.Status}
 	if err != nil {

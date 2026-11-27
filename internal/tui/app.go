@@ -30,9 +30,8 @@ func Run(ctx context.Context, baseURL, token string) error {
 			"that the server was restarted since (it reads the config at start), and that no other phei\n"+
 			"holds the port. `phei token check -c <config>` tells which user a token belongs to", baseURL, err)
 	}
-	if err != nil {
-		return fmt.Errorf("%s: %w", baseURL, err)
-	}
+	// Any other error is the server being away: start anyway and connect
+	// when it is back.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	p := tea.NewProgram(newModel(ctx, c, me), tea.WithContext(ctx))
@@ -48,8 +47,12 @@ type (
 		inbox Inbox
 		err   error
 	}
-	eventMsg    broker.Event
-	connMsg     struct{ err error }
+	eventMsg broker.Event
+	connMsg  struct{ err error }
+	meMsg    struct {
+		me  Me
+		err error
+	}
 	answeredMsg struct {
 		id  string
 		err error
@@ -82,7 +85,18 @@ type model struct {
 }
 
 func newModel(ctx context.Context, c *Client, me Me) *model {
-	return &model{ctx: ctx, c: c, me: me, forms: map[string]*entry{}, width: 80}
+	m := &model{ctx: ctx, c: c, me: me, forms: map[string]*entry{}, width: 80}
+	if me.ID == "" {
+		m.conn = errors.New("connecting")
+	}
+	return m
+}
+
+func (m *model) fetchMe() tea.Cmd {
+	return func() tea.Msg {
+		me, err := m.c.Me(m.ctx)
+		return meMsg{me, err}
+	}
 }
 
 func (m *model) Init() tea.Cmd { return m.fetch() }
@@ -136,7 +150,17 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case connMsg:
 		m.conn = msg.err
 		if msg.err == nil {
-			return m, m.fetch() // catch up on anything missed while down
+			// Catch up on anything missed while away.
+			if m.me.ID == "" {
+				return m, tea.Batch(m.fetch(), m.fetchMe())
+			}
+			return m, m.fetch()
+		}
+		return m, nil
+
+	case meMsg:
+		if msg.err == nil {
+			m.me = msg.me
 		}
 		return m, nil
 
@@ -287,7 +311,7 @@ func (m *model) View() tea.View {
 	}
 	conn := stOK.Render("● live")
 	if m.conn != nil {
-		conn = stErr.Render("● reconnecting")
+		conn = stErr.Render("● reconnecting to " + m.c.BaseURL)
 	}
 	sb.WriteString(stTitle.Render("phei") + stFaint.Render(" · "+who+" · ") + conn + "\n")
 

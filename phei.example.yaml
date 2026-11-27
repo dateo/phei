@@ -106,6 +106,15 @@ drivers:
   #   server_url: https://chat.example.com
   #   user_id: <the bot user's id>
   #   token_env: PHEI_ROCKETCHAT_TOKEN
+  # Matrix, see docs/matrix.md. Users need addresses.matrix (their Matrix
+  # ID, e.g. "@alice:example.org"). Build with -tags goolm for encryption.
+  # matrix:
+  #   homeserver: https://matrix.example.org
+  #   user_id: "@phei:example.org"
+  #   access_token_env: PHEI_MATRIX_TOKEN   # or password_env
+  #   encryption:                           # optional
+  #     store: /var/lib/phei/matrix.db
+  #     pickle_key_env: PHEI_MATRIX_PICKLE_KEY
   # microsoft:
   #   tenant_id: 00000000-0000-0000-0000-000000000000
   #   app_id: 00000000-0000-0000-0000-000000000000
