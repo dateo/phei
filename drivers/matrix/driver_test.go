@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"maunium.net/go/mautrix/id"
+
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
 
@@ -191,5 +193,33 @@ func TestRunMessagesCarryTheirMarker(t *testing.T) {
 	q := render(driver.Delivery{Event: driver.EventAsk, QuestionID: "q_77", Text: "?"})
 	if sub := itemMarker.FindStringSubmatch(q.body); sub == nil || sub[1] != "q_77" {
 		t.Fatalf("no question marker in %q", q.body)
+	}
+}
+
+// TestRunsAfterARestart: a plugin that restarted learns an active run again
+// from its next update, and forgets it once it ends.
+func TestRunsAfterARestart(t *testing.T) {
+	d := &Driver{}
+	if err := d.Configure(context.Background(), []byte(`{"homeserver":"http://x","user_id":"@phei:x","access_token":"t"}`)); err != nil {
+		t.Fatal(err)
+	}
+	room := id.RoomID("!dm:x")
+	if len(d.activeRuns(room)) != 0 {
+		t.Fatal("runs before any update")
+	}
+	d.knowRun(room, "$run", "r_1")
+	d.knowRun(room, "$run", "r_1")
+	d.knowRun("!other:x", "$elsewhere", "r_2")
+	if got := d.activeRuns(room); len(got) != 1 || got[0].runID != "r_1" || got[0].event != "$run" {
+		t.Fatalf("active runs: %+v", got)
+	}
+	if kind, item := d.itemOf(context.Background(), room, "$run"); kind != "r" || item != "r_1" {
+		t.Fatalf("itemOf: %s %s", kind, item)
+	}
+	d.mu.Lock()
+	d.runByID["r_1"].ended = true
+	d.mu.Unlock()
+	if len(d.activeRuns(room)) != 0 {
+		t.Fatal("an ended run is still active")
 	}
 }

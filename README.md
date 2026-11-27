@@ -292,7 +292,8 @@ sessions started after it; running sessions keep the instructions they got.
 From the web inbox you can reach a running agent: on its run, or on a
 connected agent session, press **Status?**, **Stop** or **Prompt…**. On Matrix
 you do it on the run's message: reply in its thread to prompt, react ⏹ to stop
-or 🔄 for the status ([docs/matrix.md](docs/matrix.md#talking-to-agents)).
+or 🔄 for the status. With only one run active, writing straight into the DM
+works too ([docs/matrix.md](docs/matrix.md#talking-to-agents)).
 
 | Message | The agent… |
 |---|---|

@@ -226,6 +226,25 @@ func (p *person) replyInThread(t *testing.T, room id.RoomID, root id.EventID, te
 	return resp.EventID
 }
 
+// write sends a message straight into the room, outside any thread.
+func (p *person) write(t *testing.T, room id.RoomID, text string) id.EventID {
+	t.Helper()
+	resp, err := p.cli.SendText(context.Background(), room, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.EventID
+}
+
+// replyTo is the bot's reply to target saying text.
+func replyTo(target id.EventID, text string) func(*event.Event) bool {
+	return func(ev *event.Event) bool {
+		m := ev.Content.AsMessage()
+		return ev.Type == event.EventMessage && m != nil && m.RelatesTo != nil && m.RelatesTo.InReplyTo != nil &&
+			m.RelatesTo.InReplyTo.EventID == target && strings.Contains(m.Body, text)
+	}
+}
+
 func (p *person) react(t *testing.T, room id.RoomID, target id.EventID, key string) {
 	t.Helper()
 	if _, err := p.cli.SendReaction(context.Background(), room, target, key); err != nil {
@@ -372,6 +391,37 @@ func TestSynapseThroughPhei(t *testing.T) {
 		t.Fatalf("the agent got %+v", msgs)
 	}
 
+	// Straight into the DM: with no question open and one run active, a
+	// message is for that run's agent, and so is !status.
+	direct := alice.write(t, room, "check the logs too")
+	alice.wait(t, "✅ on the direct prompt", reactionOn(direct, "✅"))
+	alice.write(t, room, "!status")
+	msgs = nil
+	eventually(t, "direct messages for the agent", func() bool {
+		msgs = append(msgs, b.TakeMessages("s1", run.ID)...)
+		return len(msgs) >= 2
+	})
+	if msgs[0].Kind != "prompt" || msgs[0].Text != "check the logs too" || msgs[1].Kind != "status" {
+		t.Fatalf("the agent got %+v", msgs)
+	}
+
+	// With two runs active, the bot asks which one is meant.
+	run2, err := b.StartRun(ctx, "s1", "Backup", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2ev := alice.wait(t, "second run", func(ev *event.Event) bool { return strings.Contains(body(ev), "Backup") })
+	alice.wait(t, "offered ⏹ on the second run", reactionOn(r2ev.ID, reactStop))
+	which := alice.write(t, room, "!stop")
+	alice.wait(t, "asks for the run", replyTo(which, "Several agents are running"))
+	if got := append(b.TakeMessages("s1", run.ID), b.TakeMessages("s1", run2.ID)...); len(got) != 0 {
+		t.Fatalf("an agent got a message meant for another: %+v", got)
+	}
+	if _, err := b.EndRun(ctx, "s1", run2.ID, "success", ""); err != nil {
+		t.Fatal(err)
+	}
+	alice.wait(t, "second run done", editOf(r2ev.ID, "✅ Done"))
+
 	if _, err := b.EndRun(ctx, "s1", run.ID, "success", "all green"); err != nil {
 		t.Fatal(err)
 	}
@@ -379,11 +429,9 @@ func TestSynapseThroughPhei(t *testing.T) {
 	alice.wait(t, "⏹ withdrawn", redactionOf(stop.ID))
 	alice.wait(t, "🔄 withdrawn", redactionOf(status.ID))
 	late := alice.replyInThread(t, room, rev.ID, "one more thing")
-	alice.wait(t, "an ended run takes nothing", func(ev *event.Event) bool {
-		m := ev.Content.AsMessage()
-		return ev.Type == event.EventMessage && m.RelatesTo != nil && m.RelatesTo.InReplyTo != nil &&
-			m.RelatesTo.InReplyTo.EventID == late && strings.Contains(m.Body, "has ended")
-	})
+	alice.wait(t, "an ended run takes nothing", replyTo(late, "has ended"))
+	idle := alice.write(t, room, "anyone there?")
+	alice.wait(t, "nothing to talk to", replyTo(idle, "no agent is running"))
 
 	// Alice leaves the DM: the next question comes in a new one.
 	if _, err := alice.cli.LeaveRoom(ctx, room); err != nil {
