@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>phei inbox</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --fg:#1d2330; --muted:#667085; --line:#e3e6eb; --accent:#2f6fde; --ok:#1f8a4c; --bad:#c43c3c; --warn:#b7791f; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#14171c; --card:#1d2128; --fg:#e7e9ee; --muted:#98a2b3; --line:#2c323c; --accent:#6c9cff; --ok:#4cc27e; --bad:#ef6b6b; --warn:#e0a84a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 system-ui, sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:16px; }
+  header { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:12px; }
+  h1 { font-size:20px; margin:0; } h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:24px 0 8px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:10px; }
+  .meta { color:var(--muted); font-size:13px; }
+  .prompt { white-space:pre-wrap; margin:6px 0 10px; font-size:16px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  button { font:inherit; border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:8px; padding:7px 14px; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  input, textarea, select { font:inherit; width:100%; padding:8px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
+  textarea { min-height:70px; } label { display:block; margin:8px 0 4px; font-size:13px; color:var(--muted); }
+  .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin-top:8px; } .bar > div { height:100%; background:var(--accent); }
+  .s-success { color:var(--ok); } .s-failure, .s-abandoned { color:var(--bad); } .s-active { color:var(--accent); } .high { border-left:3px solid var(--warn); }
+  .empty { color:var(--muted); padding:8px 0; } .err { color:var(--bad); margin-top:6px; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>phei</h1><span class="meta" id="who"></span></header>
+  <div id="app"></div>
+</main>
+<script>
+const app = document.getElementById('app');
+const linkMode = location.pathname.startsWith('/q/');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ago = t => { const s = (Date.now() - new Date(t)) / 1000; return s < 60 ? 'just now' : s < 3600 ? Math.floor(s/60)+' min ago' : Math.floor(s/3600)+' h ago'; };
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, ...opts });
+  const body = r.status === 204 ? null : await r.json().catch(() => null);
+  if (!r.ok) throw Object.assign(new Error(body?.error || r.statusText), { status: r.status });
+  return body;
+}
+
+function loginForm() {
+  app.innerHTML = `<div class="card"><label>Access token</label><input id="tok" type="password" autocomplete="current-password">
+    <div class="row" style="margin-top:10px"><button class="primary" id="go">Log in</button></div><div class="err" id="e"></div></div>`;
+  document.getElementById('go').onclick = async () => {
+    try { await api('/api/login', { method:'POST', body: JSON.stringify({ token: document.getElementById('tok').value }) }); start(); }
+    catch (e) { document.getElementById('e').textContent = e.message; }
+  };
+}
+
+// Renders the answer controls of a question; submit(value) sends the answer.
+function questionCard(q, submit) {
+  const el = document.createElement('div');
+  el.className = 'card' + (q.urgency === 'high' ? ' high' : '');
+  let controls = '';
+  if (q.kind === 'confirm') controls = `<div class="row"><button class="primary" data-v="true">Yes</button><button data-v="false">No</button></div>`;
+  else if (q.kind === 'choice') controls = `<div class="row">${q.options.map(o => `<button data-c="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div>`;
+  else if (q.kind === 'form') controls = formFields(q.schema) + `<div class="row" style="margin-top:10px"><button class="primary" data-f>Send</button></div>`;
+  else controls = `<textarea data-t></textarea><div class="row" style="margin-top:8px"><button class="primary" data-s>Send</button></div>`;
+  el.innerHTML = `<div class="meta">${esc(q.agent || 'agent')} · ${ago(q.created)}${q.default !== undefined ? ' · default: ' + esc(JSON.stringify(q.default)) : ''}</div>
+    <div class="prompt">${esc(q.prompt)}</div>${q.surface ? '<div class="meta">This question has a rich (A2UI) view; shown here in simple form.</div>' : ''}
+    ${controls}<div class="err"></div>`;
+  const fail = e => el.querySelector('.err').textContent = e.message;
+  el.querySelectorAll('[data-v]').forEach(b => b.onclick = () => submit(b.dataset.v === 'true').catch(fail));
+  el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => submit(b.dataset.c).catch(fail));
+  el.querySelector('[data-s]')?.addEventListener('click', () => submit(el.querySelector('[data-t]').value).catch(fail));
+  el.querySelector('[data-f]')?.addEventListener('click', () => submit(readForm(el, q.schema)).catch(fail));
+  return el;
+}
+
+function formFields(schema) {
+  const props = schema?.properties || {};
+  return Object.entries(props).map(([k, p]) => {
+    const label = `<label>${esc(p.title || k)}${(schema.required || []).includes(k) ? ' *' : ''}</label>`;
+    if (p.enum) return label + `<select data-k="${esc(k)}">${p.enum.map(v => `<option>${esc(v)}</option>`).join('')}</select>`;
+    if (p.type === 'boolean') return label + `<input type="checkbox" data-k="${esc(k)}" style="width:auto">`;
+    if (p.type === 'number' || p.type === 'integer') return label + `<input type="number" data-k="${esc(k)}">`;
+    return label + `<input data-k="${esc(k)}">`;
+  }).join('') || `<label>Answer (JSON object)</label><textarea data-k="__json">{}</textarea>`;
+}
+
+function readForm(el, schema) {
+  const raw = el.querySelector('[data-k="__json"]');
+  if (raw) return JSON.parse(raw.value);
+  const out = {};
+  el.querySelectorAll('[data-k]').forEach(i => {
+    const p = schema.properties[i.dataset.k];
+    out[i.dataset.k] = p.type === 'boolean' ? i.checked : (p.type === 'number' || p.type === 'integer') ? Number(i.value) : i.value;
+  });
+  return out;
+}
+
+function runCard(r) {
+  const el = document.createElement('div');
+  el.className = 'card';
+  el.innerHTML = `<div class="meta">${esc(r.agent || 'agent')} · <span class="s-${esc(r.status)}">${esc(r.status)}</span> · ${ago(r.updated)}${r.step ? ' · ' + esc(r.step) : ''}</div>
+    <div><strong>${esc(r.title)}</strong></div><div>${esc(r.status === 'active' ? (r.message || r.summary) : r.summary)}</div>
+    ${r.status === 'active' ? `<div class="bar"><div style="width:${r.percent || 0}%"></div></div>` : ''}`;
+  return el;
+}
+
+// Progress events only redraw the work list, so a half-typed answer survives.
+async function renderInbox(part = 'all') {
+  const { questions, runs } = await api('/api/inbox');
+  if (part === 'all') {
+    app.innerHTML = '<h2>Questions</h2><div id="qs"></div><h2>Work</h2><div id="rs"></div><div class="row" style="margin-top:24px"><button id="out">Log out</button></div>';
+    document.getElementById('out').onclick = () => api('/api/logout', { method:'POST' }).then(loginForm);
+  }
+  if (part !== 'runs') {
+    const qs = document.getElementById('qs');
+    qs.replaceChildren();
+    if (!questions.length) qs.innerHTML = '<div class="empty">Nothing to answer.</div>';
+    questions.forEach(q => qs.append(questionCard(q, v => api(`/api/questions/${q.id}/answer`, { method:'POST', body: JSON.stringify({ value: v }) }).then(() => renderInbox('questions')))));
+  }
+  if (part !== 'questions') {
+    const rs = document.getElementById('rs');
+    rs.replaceChildren();
+    if (!runs.length) rs.innerHTML = '<div class="empty">No agent is working for you right now.</div>';
+    runs.forEach(r => rs.append(runCard(r)));
+  }
+}
+
+async function renderLink() {
+  const id = location.pathname.split('/')[2], qs = location.search;
+  const show = q => {
+    if (q.status !== 'pending') {
+      const a = q.answer;
+      app.innerHTML = `<div class="card"><div class="prompt">${esc(q.prompt)}</div><div class="meta">${esc(q.status)}${a ? ` · ${esc(JSON.stringify(a.value))} by ${esc(a.by)} via ${esc(a.via)}` : ''}</div></div>`;
+      return;
+    }
+    app.replaceChildren(questionCard(q, v => api(`/api/link/${id}/answer${qs}`, { method:'POST', body: JSON.stringify({ value: v }) }).then(show)));
+  };
+  try { show(await api(`/api/link/${id}${qs}`)); } catch (e) { app.innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
+}
+
+async function start() {
+  if (linkMode) return renderLink();
+  try {
+    const me = await api('/api/me');
+    document.getElementById('who').textContent = me.name || me.id;
+    await renderInbox();
+    const es = new EventSource('/api/events');
+    ['run.started','run.progress','run.ended'].forEach(t => es.addEventListener(t, () => renderInbox('runs')));
+    ['question.asked','question.settled'].forEach(t => es.addEventListener(t, () => renderInbox('questions')));
+  } catch (e) { if (e.status === 401) loginForm(); else app.textContent = e.message; }
+}
+start();
+</script>
+</body>
+</html>

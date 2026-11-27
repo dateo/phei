@@ -1,0 +1,129 @@
+package broker
+
+import (
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/dateo/phei/pkg/driver"
+)
+
+var (
+	ErrNotFound  = errors.New("not found")
+	ErrForbidden = errors.New("forbidden")
+	ErrSettled   = errors.New("already settled")
+	ErrInvalid   = errors.New("invalid answer")
+)
+
+// Question states.
+const (
+	StatusPending   = "pending"
+	StatusAnswered  = "answered"
+	StatusExpired   = "expired"
+	StatusCancelled = "cancelled"
+)
+
+// Run states; a run ends with the status its agent reports.
+const (
+	RunActive    = "active"
+	RunSuccess   = "success"
+	RunFailure   = "failure"
+	RunCancelled = "cancelled"
+	// RunAbandoned is a run whose session went away before it ended.
+	RunAbandoned = "abandoned"
+)
+
+// Session is one agent connection. The principal is the security boundary:
+// a session sees its own runs and questions, and a question can be awaited
+// by any session of the same principal (an agent that reconnected).
+type Session struct {
+	ID        string    `json:"id"`
+	Principal string    `json:"principal"`
+	Agent     string    `json:"agent"`
+	Started   time.Time `json:"started"`
+	LastSeen  time.Time `json:"lastSeen"`
+	Closed    bool      `json:"closed"`
+}
+
+// RunView is a run as clients see it.
+type RunView struct {
+	ID        string     `json:"id"`
+	SessionID string     `json:"sessionId"`
+	Agent     string     `json:"agent"`
+	Principal string     `json:"principal"`
+	Title     string     `json:"title"`
+	Summary   string     `json:"summary,omitempty"`
+	Message   string     `json:"message,omitempty"`
+	Step      string     `json:"step,omitempty"`
+	Percent   float64    `json:"percent"`
+	Status    string     `json:"status"`
+	Urgency   string     `json:"urgency"`
+	Started   time.Time  `json:"started"`
+	Updated   time.Time  `json:"updated"`
+	Ended     *time.Time `json:"ended,omitempty"`
+}
+
+// AskRequest is what an agent asks.
+type AskRequest struct {
+	Prompt    string
+	Kind      string
+	Options   []driver.Option
+	Schema    json.RawMessage
+	Surface   json.RawMessage
+	Default   json.RawMessage
+	Timeout   time.Duration
+	OnTimeout string // "default" or "fail"
+	Urgency   string
+	Sensitive bool
+}
+
+// Answer is a settled question's answer.
+type Answer struct {
+	Value     json.RawMessage `json:"value"`
+	By        string          `json:"by"`
+	Via       string          `json:"via"`
+	At        time.Time       `json:"at"`
+	Defaulted bool            `json:"defaulted,omitempty"`
+}
+
+// QuestionView is a question as clients see it.
+type QuestionView struct {
+	ID        string          `json:"id"`
+	SessionID string          `json:"sessionId"`
+	Agent     string          `json:"agent"`
+	Principal string          `json:"principal"`
+	Prompt    string          `json:"prompt"`
+	Kind      string          `json:"kind"`
+	Options   []driver.Option `json:"options,omitempty"`
+	Schema    json.RawMessage `json:"schema,omitempty"`
+	Surface   json.RawMessage `json:"surface,omitempty"`
+	Default   json.RawMessage `json:"default,omitempty"`
+	Urgency   string          `json:"urgency"`
+	Sensitive bool            `json:"sensitive,omitempty"`
+	Created   time.Time       `json:"created"`
+	Expires   time.Time       `json:"expires"`
+	Status    string          `json:"status"`
+	Answer    *Answer         `json:"answer,omitempty"`
+}
+
+// Event is pushed to a principal's subscribers (web inbox, TUI).
+type Event struct {
+	Type     string        `json:"type"`
+	Run      *RunView      `json:"run,omitempty"`
+	Question *QuestionView `json:"question,omitempty"`
+}
+
+// Event types.
+const (
+	EvRunStarted      = "run.started"
+	EvRunProgress     = "run.progress"
+	EvRunEnded        = "run.ended"
+	EvQuestionAsked   = "question.asked"
+	EvQuestionSettled = "question.settled"
+)
+
+// delivery is a message phei placed on a channel.
+type delivery struct {
+	driver string
+	ref    string
+}

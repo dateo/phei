@@ -1,0 +1,370 @@
+// Package web is phei's HTTP side: the MCP endpoint, the web inbox and its
+// API (which the TUI uses too), signed answer links, and /inbound/<driver>/
+// for channel callbacks (Teams, WhatsApp, ...), handed to the driver.
+package web
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"embed"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/dateo/phei/internal/broker"
+	"github.com/dateo/phei/internal/config"
+	"github.com/dateo/phei/internal/plugins"
+	"github.com/dateo/phei/pkg/driver"
+)
+
+//go:embed static
+var static embed.FS
+
+const cookieName = "phei"
+
+// Server is the HTTP server.
+type Server struct {
+	cfg    *config.Config
+	b      *broker.Broker
+	host   *plugins.Host
+	log    *slog.Logger
+	secret []byte
+}
+
+// New returns a server. The secret comes from the config, or is random.
+func New(cfg *config.Config, host *plugins.Host, log *slog.Logger) *Server {
+	secret := []byte(cfg.Secret)
+	if len(secret) == 0 {
+		secret = make([]byte, 32)
+		_, _ = rand.Read(secret)
+		log.Warn("no secret configured: answer links and logins end with this process")
+	}
+	return &Server{cfg: cfg, host: host, log: log, secret: secret}
+}
+
+// SetBroker wires the broker (it needs Link, so it is built after the server).
+func (s *Server) SetBroker(b *broker.Broker) { s.b = b }
+
+// Handler serves everything; mcpServer is the MCP front-end.
+func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler {
+	mux := http.NewServeMux()
+
+	streamable := mcp.NewStreamableHTTPHandler(mcpServer, &mcp.StreamableHTTPOptions{SessionTimeout: 30 * time.Minute})
+	mux.Handle("/mcp", auth.RequireBearerToken(s.verifyToken, nil)(streamable))
+
+	mux.HandleFunc("POST /api/login", s.login)
+	mux.HandleFunc("POST /api/logout", s.logout)
+	mux.HandleFunc("GET /api/me", s.authed(s.me))
+	mux.HandleFunc("GET /api/inbox", s.authed(s.inbox))
+	mux.HandleFunc("GET /api/events", s.authed(s.events))
+	mux.HandleFunc("GET /api/sessions", s.authed(s.sessions))
+	mux.HandleFunc("GET /api/drivers", s.authed(s.drivers))
+	mux.HandleFunc("POST /api/questions/{id}/answer", s.authed(s.answer))
+	mux.HandleFunc("GET /api/link/{id}", s.linkQuestion)
+	mux.HandleFunc("POST /api/link/{id}/answer", s.linkAnswer)
+	// Channels call back with GET (verification handshakes) and POST.
+	mux.HandleFunc("GET /inbound/{driver}/{rest...}", s.inbound)
+	mux.HandleFunc("POST /inbound/{driver}/{rest...}", s.inbound)
+
+	// One page serves the inbox and answer links.
+	sub, _ := fs.Sub(static, "static")
+	index := func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, sub, "index.html") }
+	mux.HandleFunc("GET /{$}", index)
+	mux.HandleFunc("GET /q/{id}", index)
+	return mux
+}
+
+func (s *Server) verifyToken(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
+	u := s.cfg.UserByToken(token)
+	if u == nil {
+		return nil, auth.ErrInvalidToken
+	}
+	// UserID also binds each MCP session to its user: another token cannot
+	// take a session over.
+	return &auth.TokenInfo{UserID: u.ID, Expiration: time.Now().Add(24 * time.Hour)}, nil
+}
+
+// Link implements broker.LinkFunc.
+func (s *Server) Link(questionID, principal string, expires time.Time) string {
+	exp := strconv.FormatInt(expires.Unix(), 10)
+	q := url.Values{"p": {principal}, "e": {exp}, "s": {s.sign("q", questionID, principal, exp)}}
+	return s.cfg.PublicURL + "/q/" + questionID + "?" + q.Encode()
+}
+
+func (s *Server) sign(parts ...string) string {
+	m := hmac.New(sha256.New, s.secret)
+	m.Write([]byte(strings.Join(parts, "\x00")))
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+// principal returns the user of a request: a bearer token (TUI, scripts) or
+// the inbox cookie.
+func (s *Server) principal(r *http.Request) string {
+	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		if u := s.cfg.UserByToken(strings.TrimPrefix(h, "Bearer ")); u != nil {
+			return u.ID
+		}
+		return ""
+	}
+	c, err := r.Cookie(cookieName)
+	if err != nil {
+		return ""
+	}
+	parts := strings.Split(c.Value, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	user, exp, sig := parts[0], parts[1], parts[2]
+	if !hmac.Equal([]byte(sig), []byte(s.sign("c", user, exp))) {
+		return ""
+	}
+	if n, err := strconv.ParseInt(exp, 10, 64); err != nil || time.Now().Unix() > n {
+		return ""
+	}
+	id, err := hex.DecodeString(user)
+	if err != nil || s.cfg.User(string(id)) == nil {
+		return ""
+	}
+	return string(id)
+}
+
+func (s *Server) authed(h func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p := s.principal(r)
+		if p == "" {
+			writeErr(w, http.StatusUnauthorized, "log in")
+			return
+		}
+		h(w, r, p)
+	}
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	u := s.cfg.UserByToken(in.Token)
+	if u == nil {
+		writeErr(w, http.StatusUnauthorized, "unknown token")
+		return
+	}
+	user := hex.EncodeToString([]byte(u.ID))
+	exp := strconv.FormatInt(time.Now().Add(30*24*time.Hour).Unix(), 10)
+	http.SetCookie(w, &http.Cookie{
+		Name: cookieName, Value: user + "." + exp + "." + s.sign("c", user, exp), Path: "/",
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: strings.HasPrefix(s.cfg.PublicURL, "https://"),
+		MaxAge: 30 * 24 * 3600,
+	})
+	writeJSON(w, map[string]string{"id": u.ID, "name": u.Name})
+}
+
+func (s *Server) logout(w http.ResponseWriter, _ *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) me(w http.ResponseWriter, _ *http.Request, p string) {
+	u := s.cfg.User(p)
+	writeJSON(w, map[string]string{"id": u.ID, "name": u.Name})
+}
+
+func (s *Server) inbox(w http.ResponseWriter, _ *http.Request, p string) {
+	qs, runs := s.b.Inbox(p)
+	writeJSON(w, map[string]any{"questions": nonNil(qs), "runs": nonNil(runs)})
+}
+
+func (s *Server) sessions(w http.ResponseWriter, _ *http.Request, p string) {
+	writeJSON(w, nonNil(s.b.Sessions(p)))
+}
+
+func (s *Server) drivers(w http.ResponseWriter, _ *http.Request, _ string) {
+	writeJSON(w, nonNil(s.host.Infos()))
+}
+
+// events streams the user's events as SSE.
+func (s *Server) events(w http.ResponseWriter, r *http.Request, p string) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, "no streaming")
+		return
+	}
+	ch, cancel := s.b.Subscribe(p)
+	defer cancel()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	fmt.Fprint(w, ": hello\n\n")
+	flusher.Flush()
+	ping := time.NewTicker(25 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ping.C:
+			fmt.Fprint(w, ": ping\n\n")
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			b, _ := json.Marshal(ev)
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, b)
+		}
+		flusher.Flush()
+	}
+}
+
+func (s *Server) answer(w http.ResponseWriter, r *http.Request, p string) {
+	s.doAnswer(w, r, p, "inbox")
+}
+
+func (s *Server) doAnswer(w http.ResponseWriter, r *http.Request, p, via string) {
+	var in struct {
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil || len(in.Value) == 0 {
+		writeErr(w, http.StatusBadRequest, "send {\"value\": ...}")
+		return
+	}
+	if via == "inbox" && r.Header.Get("X-Phei-Client") != "" {
+		via = r.Header.Get("X-Phei-Client") // e.g. tui
+	}
+	v, err := s.b.Answer(r.Context(), r.PathValue("id"), p, via, in.Value)
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	writeJSON(w, v)
+}
+
+// linkPrincipal checks a signed answer link and returns its user.
+func (s *Server) linkPrincipal(r *http.Request) (string, bool) {
+	q := r.URL.Query()
+	p, exp, sig := q.Get("p"), q.Get("e"), q.Get("s")
+	if !hmac.Equal([]byte(sig), []byte(s.sign("q", r.PathValue("id"), p, exp))) {
+		return "", false
+	}
+	// The link outlives the question by a day, so a late click still shows
+	// what happened instead of an error.
+	if n, err := strconv.ParseInt(exp, 10, 64); err != nil || time.Now().Unix() > n+24*3600 {
+		return "", false
+	}
+	return p, true
+}
+
+func (s *Server) linkQuestion(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.linkPrincipal(r)
+	if !ok {
+		writeErr(w, http.StatusForbidden, "this link is invalid or expired")
+		return
+	}
+	v, err := s.b.Question(p, r.PathValue("id"))
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	writeJSON(w, v)
+}
+
+func (s *Server) linkAnswer(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.linkPrincipal(r)
+	if !ok {
+		writeErr(w, http.StatusForbidden, "this link is invalid or expired")
+		return
+	}
+	s.doAnswer(w, r, p, "link")
+}
+
+// inbound hands a channel callback to its driver and applies the answers
+// the driver found in it.
+func (s *Server) inbound(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("driver")
+	drv, info, ok := s.host.Get(name)
+	if !ok || !info.Capabilities.Inbound {
+		http.NotFound(w, r)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad body")
+		return
+	}
+	hdr := map[string]string{}
+	for k := range r.Header {
+		hdr[k] = r.Header.Get(k)
+	}
+	path := "/" + r.PathValue("rest")
+	if r.URL.RawQuery != "" {
+		path += "?" + r.URL.RawQuery
+	}
+	resp, err := drv.HandleInbound(r.Context(), driver.InboundRequest{Method: r.Method, Path: path, Header: hdr, Body: body})
+	if err != nil {
+		s.log.Warn("inbound failed", "driver", name, "err", err)
+		writeErr(w, http.StatusBadGateway, "driver error")
+		return
+	}
+	for _, a := range resp.Answers {
+		if _, err := s.b.AnswerFromDriver(r.Context(), name, a); err != nil {
+			s.log.Info("inbound answer refused", "driver", name, "question", a.QuestionID, "err", err)
+		}
+	}
+	for k, v := range resp.Header {
+		w.Header().Set(k, v)
+	}
+	if resp.Status == 0 {
+		resp.Status = http.StatusOK
+	}
+	w.WriteHeader(resp.Status)
+	_, _ = w.Write(resp.Body)
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func writeBrokerErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, broker.ErrNotFound):
+		writeErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, broker.ErrForbidden):
+		writeErr(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, broker.ErrSettled):
+		writeErr(w, http.StatusConflict, err.Error())
+	case errors.Is(err, broker.ErrInvalid):
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
+	default:
+		writeErr(w, http.StatusInternalServerError, err.Error())
+	}
+}

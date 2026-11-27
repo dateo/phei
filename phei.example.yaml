@@ -1,0 +1,46 @@
+# phei configuration. See README.md.
+
+# MCP (/mcp), the web inbox and the drivers' inbound endpoints.
+listen: 127.0.0.1:7777
+# How users and channel providers reach `listen`; answer links use it.
+public_url: http://127.0.0.1:7777
+# Signs answer links and inbox logins. Leave empty to get a random one per
+# start (links then die with the process).
+secret: change-me
+# phei-driver-<name> binaries; watched and hot-reloaded.
+plugin_dir: ./plugins
+
+defaults:
+  ask_timeout: 24h
+  progress_interval: 2s
+
+users:
+  - id: alice
+    name: Alice
+    # `phei token` prints a token and this hash. Several tokens are fine,
+    # e.g. one per machine or agent.
+    token_sha256:
+      - 0000000000000000000000000000000000000000000000000000000000000000
+    # Who alice is on each channel. Answers are only taken from these.
+    addresses:
+      echo: alice@echo
+      # teams: 29:1a2b...
+      # mail: alice@example.com
+    # Where alice hears from her agents. A route without events gets
+    # start, end and ask; progress only reaches channels that edit in place
+    # or routes that list it. `after` escalates questions still open by then.
+    routes:
+      - driver: inbox
+      - driver: echo
+        events: [ask, end:failure]
+      # - driver: teams
+      #   events: [ask, end]
+      #   after: 15m
+      # - driver: signal
+      #   events: [ask]
+      #   min_urgency: high
+      #   after: 1h
+
+drivers:
+  echo:
+    prefix: "[phei] "

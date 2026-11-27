@@ -1,0 +1,819 @@
+// Package broker is phei's core: it keeps the sessions of every connected
+// agent, their runs and questions, routes them to each user's channels and
+// takes the first valid answer back.
+package broker
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dateo/phei/internal/config"
+	"github.com/dateo/phei/pkg/driver"
+)
+
+// Drivers resolves a driver by name. The plugin host implements it; a
+// reloaded plugin is simply returned by the next call.
+type Drivers interface {
+	Get(name string) (driver.Driver, driver.Info, bool)
+}
+
+// LinkFunc returns a signed URL a user can answer question id on.
+type LinkFunc func(questionID, principal string, expires time.Time) string
+
+// Broker brokers between many agent sessions and many users.
+type Broker struct {
+	cfg     *config.Config
+	drivers Drivers
+	link    LinkFunc
+	log     *slog.Logger
+	now     func() time.Time
+
+	mu        sync.Mutex
+	sessions  map[string]*Session
+	runs      map[string]*run
+	questions map[string]*question
+	subs      map[string]map[chan Event]struct{}
+}
+
+type run struct {
+	RunView
+	deliveries []delivery
+	out        serial
+	lastSent   time.Time
+	flush      *time.Timer
+}
+
+type question struct {
+	QuestionView
+	deliveries []delivery
+	out        serial
+	timers     []*time.Timer
+	done       chan struct{}
+}
+
+// New returns a broker. link may be nil, then no answer links are sent.
+func New(cfg *config.Config, drivers Drivers, link LinkFunc, log *slog.Logger) *Broker {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Broker{
+		cfg: cfg, drivers: drivers, link: link, log: log, now: time.Now,
+		sessions:  map[string]*Session{},
+		runs:      map[string]*run{},
+		questions: map[string]*question{},
+		subs:      map[string]map[chan Event]struct{}{},
+	}
+}
+
+// OpenSession registers (or touches) an agent session of principal.
+func (b *Broker) OpenSession(id, principal, agent string) (*Session, error) {
+	if b.cfg.User(principal) == nil {
+		return nil, fmt.Errorf("%w: unknown user %q", ErrForbidden, principal)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.now()
+	s, ok := b.sessions[id]
+	if !ok {
+		s = &Session{ID: id, Principal: principal, Agent: agent, Started: now}
+		b.sessions[id] = s
+	}
+	if s.Principal != principal {
+		return nil, fmt.Errorf("%w: session belongs to another user", ErrForbidden)
+	}
+	if agent != "" {
+		s.Agent = agent
+	}
+	s.LastSeen = now
+	cp := *s
+	return &cp, nil
+}
+
+// CloseSession ends the session: its active runs become abandoned. Its open
+// questions stay open until they expire; the user may still answer and a
+// reconnected agent of the same user can await them by id.
+func (b *Broker) CloseSession(id string) {
+	b.mu.Lock()
+	s, ok := b.sessions[id]
+	if !ok || s.Closed {
+		b.mu.Unlock()
+		return
+	}
+	s.Closed = true
+	var active []string
+	for _, r := range b.runs {
+		if r.SessionID == id && r.Status == RunActive {
+			active = append(active, r.ID)
+		}
+	}
+	b.mu.Unlock()
+	for _, rid := range active {
+		_ = b.endRun(context.Background(), id, rid, RunAbandoned, "the agent session ended")
+	}
+}
+
+// Sessions lists the sessions of principal, or all with principal "".
+func (b *Broker) Sessions(principal string) []Session {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []Session
+	for _, s := range b.sessions {
+		if principal == "" || s.Principal == principal {
+			out = append(out, *s)
+		}
+	}
+	slices.SortFunc(out, func(a, c Session) int { return a.Started.Compare(c.Started) })
+	return out
+}
+
+func (b *Broker) session(id string) (*Session, error) {
+	s, ok := b.sessions[id]
+	if !ok {
+		return nil, fmt.Errorf("%w: session %q", ErrNotFound, id)
+	}
+	s.LastSeen = b.now()
+	return s, nil
+}
+
+// StartRun opens a run (a unit of work the agent reports on).
+func (b *Broker) StartRun(ctx context.Context, sessionID, title, summary, urgency string) (RunView, error) {
+	b.mu.Lock()
+	s, err := b.session(sessionID)
+	if err != nil {
+		b.mu.Unlock()
+		return RunView{}, err
+	}
+	now := b.now()
+	r := &run{RunView: RunView{
+		ID: newID("r"), SessionID: s.ID, Agent: s.Agent, Principal: s.Principal,
+		Title: title, Summary: summary, Status: RunActive, Urgency: normUrgency(urgency),
+		Started: now, Updated: now,
+	}}
+	b.runs[r.ID] = r
+	view := r.RunView
+	b.mu.Unlock()
+
+	b.publish(view.Principal, Event{Type: EvRunStarted, Run: &view})
+	b.notify(r, driver.EventStart, b.runDelivery(view, driver.EventStart))
+	return view, nil
+}
+
+// Progress reports on a run. Updates are merged so channels see at most one
+// per progress interval, and edited in place where a channel can.
+func (b *Broker) Progress(ctx context.Context, sessionID, runID, message, step string, percent float64) (RunView, error) {
+	b.mu.Lock()
+	r, err := b.ownRun(sessionID, runID)
+	if err != nil {
+		b.mu.Unlock()
+		return RunView{}, err
+	}
+	if r.Status != RunActive {
+		b.mu.Unlock()
+		return RunView{}, fmt.Errorf("%w: run %s is %s", ErrSettled, runID, r.Status)
+	}
+	r.Message, r.Step, r.Updated = message, step, b.now()
+	if percent > 0 {
+		r.Percent = min(percent, 100)
+	}
+	view := r.RunView
+	wait := b.cfg.Defaults.ProgressInterval - b.now().Sub(r.lastSent)
+	if wait > 0 {
+		// Coalesce: the timer sends whatever the run says by then.
+		if r.flush == nil {
+			r.flush = time.AfterFunc(wait, func() { b.flushProgress(r) })
+		}
+		b.mu.Unlock()
+		b.publish(view.Principal, Event{Type: EvRunProgress, Run: &view})
+		return view, nil
+	}
+	r.lastSent = b.now()
+	b.mu.Unlock()
+
+	b.publish(view.Principal, Event{Type: EvRunProgress, Run: &view})
+	b.sendProgress(r, view)
+	return view, nil
+}
+
+func (b *Broker) flushProgress(r *run) {
+	b.mu.Lock()
+	r.flush = nil
+	if r.Status != RunActive {
+		b.mu.Unlock()
+		return
+	}
+	r.lastSent = b.now()
+	view := r.RunView
+	b.mu.Unlock()
+	b.sendProgress(r, view)
+}
+
+// sendProgress edits existing messages in place, and posts a new one only
+// on routes that explicitly asked for progress events.
+func (b *Broker) sendProgress(r *run, view RunView) {
+	d := b.runDelivery(view, driver.EventProgress)
+	r.out.do(func() {
+		b.mu.Lock()
+		existing := slices.Clone(r.deliveries)
+		b.mu.Unlock()
+		edited := map[string]bool{}
+		for _, del := range existing {
+			drv, info, ok := b.drivers.Get(del.driver)
+			if !ok || !info.Capabilities.EditInPlace {
+				continue
+			}
+			edited[del.driver] = true
+			if err := drv.Update(context.Background(), del.ref, b.addressed(d, del.driver)); err != nil {
+				b.log.Warn("progress update failed", "driver", del.driver, "run", view.ID, "err", err)
+			}
+		}
+		for _, rt := range b.routes(view.Principal, driver.EventProgress, "", view.Urgency) {
+			if edited[rt.Driver] || !slices.Contains(rt.Events, driver.EventProgress) {
+				continue
+			}
+			b.deliverRun(r, rt.Driver, d)
+		}
+	})
+}
+
+// EndRun ends a run with success, failure or cancelled.
+func (b *Broker) EndRun(ctx context.Context, sessionID, runID, status, summary string) (RunView, error) {
+	switch status {
+	case RunSuccess, RunFailure, RunCancelled:
+	default:
+		return RunView{}, fmt.Errorf("%w: status must be success, failure or cancelled", ErrInvalid)
+	}
+	if err := b.endRun(ctx, sessionID, runID, status, summary); err != nil {
+		return RunView{}, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.runs[runID].RunView, nil
+}
+
+func (b *Broker) endRun(_ context.Context, sessionID, runID, status, summary string) error {
+	b.mu.Lock()
+	r, err := b.ownRun(sessionID, runID)
+	if err != nil {
+		b.mu.Unlock()
+		return err
+	}
+	if r.Status != RunActive {
+		b.mu.Unlock()
+		return fmt.Errorf("%w: run %s is %s", ErrSettled, runID, r.Status)
+	}
+	if r.flush != nil {
+		r.flush.Stop()
+		r.flush = nil
+	}
+	now := b.now()
+	r.Status, r.Updated, r.Ended = status, now, &now
+	if summary != "" {
+		r.Summary = summary
+	}
+	if status == RunSuccess {
+		r.Percent = 100
+	}
+	view := r.RunView
+	b.mu.Unlock()
+
+	b.publish(view.Principal, Event{Type: EvRunEnded, Run: &view})
+	d := b.runDelivery(view, driver.EventEnd)
+	r.out.do(func() {
+		b.mu.Lock()
+		existing := slices.Clone(r.deliveries)
+		b.mu.Unlock()
+		handled := map[string]bool{}
+		for _, del := range existing {
+			drv, info, ok := b.drivers.Get(del.driver)
+			if !ok || !info.Capabilities.EditInPlace {
+				continue
+			}
+			handled[del.driver] = true
+			if err := drv.Update(context.Background(), del.ref, b.addressed(d, del.driver)); err != nil {
+				b.log.Warn("end update failed", "driver", del.driver, "run", view.ID, "err", err)
+			}
+			_ = drv.Close(context.Background(), del.ref, driver.Close{Outcome: driver.OutcomeEnded})
+		}
+		for _, rt := range b.routes(view.Principal, driver.EventEnd, status, view.Urgency) {
+			if !handled[rt.Driver] {
+				b.deliverRun(r, rt.Driver, d)
+			}
+		}
+	})
+	return nil
+}
+
+func (b *Broker) ownRun(sessionID, runID string) (*run, error) {
+	s, err := b.session(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	r, ok := b.runs[runID]
+	if !ok {
+		return nil, fmt.Errorf("%w: run %q", ErrNotFound, runID)
+	}
+	if r.Principal != s.Principal {
+		return nil, fmt.Errorf("%w: run %q", ErrNotFound, runID)
+	}
+	return r, nil
+}
+
+func (b *Broker) runDelivery(v RunView, event string) driver.Delivery {
+	text := v.Message
+	if event != driver.EventProgress {
+		text = v.Summary
+	}
+	return driver.Delivery{
+		Event: event, RunID: v.ID,
+		Session: driver.Session{ID: v.SessionID, Agent: v.Agent, Principal: v.Principal},
+		Title:   v.Title, Text: text, Percent: v.Percent, Status: v.Status, Urgency: v.Urgency,
+	}
+}
+
+// notify sends a run's start to every immediate route of its principal.
+func (b *Broker) notify(r *run, event string, d driver.Delivery) {
+	r.out.do(func() {
+		for _, rt := range b.routes(r.Principal, event, "", d.Urgency) {
+			b.deliverRun(r, rt.Driver, d)
+		}
+	})
+}
+
+func (b *Broker) deliverRun(r *run, name string, d driver.Delivery) {
+	ref, ok := b.deliver(name, d)
+	if !ok {
+		return
+	}
+	b.mu.Lock()
+	r.deliveries = append(r.deliveries, delivery{driver: name, ref: ref})
+	b.mu.Unlock()
+}
+
+// deliver hands d to driver name for the principal's address there.
+func (b *Broker) deliver(name string, d driver.Delivery) (string, bool) {
+	drv, _, ok := b.drivers.Get(name)
+	if !ok {
+		b.log.Warn("route to unknown driver", "driver", name)
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ref, err := drv.Deliver(ctx, b.addressed(d, name))
+	if err != nil {
+		b.log.Warn("delivery failed", "driver", name, "event", d.Event, "err", err)
+		return "", false
+	}
+	return ref, true
+}
+
+func (b *Broker) addressed(d driver.Delivery, name string) driver.Delivery {
+	if u := b.cfg.User(d.Session.Principal); u != nil {
+		d.Recipient = u.Addresses[name]
+	}
+	return d
+}
+
+// routes returns the principal's routes that take event now (After == 0)
+// at urgency. status qualifies end events ("end:failure").
+func (b *Broker) routes(principal, event, status, urgency string) []config.Route {
+	return b.matchRoutes(principal, event, status, urgency, func(r config.Route) bool { return r.After == 0 })
+}
+
+func (b *Broker) matchRoutes(principal, event, status, urgency string, keep func(config.Route) bool) []config.Route {
+	u := b.cfg.User(principal)
+	if u == nil {
+		return nil
+	}
+	var out []config.Route
+	for _, r := range u.Routes {
+		if !keep(r) || urgencyRank(urgency) < urgencyRank(r.MinUrgency) {
+			continue
+		}
+		if len(r.Events) == 0 && event != driver.EventProgress ||
+			slices.Contains(r.Events, event) ||
+			status != "" && slices.Contains(r.Events, event+":"+status) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// Ask opens a question and sends it to the principal's immediate routes;
+// routes with After escalate if it is still open by then.
+func (b *Broker) Ask(ctx context.Context, sessionID string, req AskRequest) (QuestionView, error) {
+	if err := checkAsk(&req); err != nil {
+		return QuestionView{}, err
+	}
+	if req.Timeout <= 0 {
+		req.Timeout = b.cfg.Defaults.AskTimeout
+	}
+	b.mu.Lock()
+	s, err := b.session(sessionID)
+	if err != nil {
+		b.mu.Unlock()
+		return QuestionView{}, err
+	}
+	now := b.now()
+	q := &question{
+		QuestionView: QuestionView{
+			ID: newID("q"), SessionID: s.ID, Agent: s.Agent, Principal: s.Principal,
+			Prompt: req.Prompt, Kind: req.Kind, Options: req.Options, Schema: req.Schema,
+			Surface: req.Surface, Default: req.Default, Urgency: normUrgency(req.Urgency),
+			Sensitive: req.Sensitive, Created: now, Expires: now.Add(req.Timeout), Status: StatusPending,
+		},
+		done: make(chan struct{}),
+	}
+	onTimeout := req.OnTimeout
+	q.timers = append(q.timers, time.AfterFunc(req.Timeout, func() { b.expire(q.ID, onTimeout) }))
+	b.questions[q.ID] = q
+	view := q.QuestionView
+	b.mu.Unlock()
+
+	b.publish(view.Principal, Event{Type: EvQuestionAsked, Question: &view})
+	d := b.askDelivery(view)
+	q.out.do(func() {
+		for _, rt := range b.routes(view.Principal, driver.EventAsk, "", view.Urgency) {
+			b.deliverAsk(q, rt.Driver, d)
+		}
+	})
+	later := b.matchRoutes(view.Principal, driver.EventAsk, "", view.Urgency,
+		func(r config.Route) bool { return r.After > 0 && r.After < req.Timeout })
+	b.mu.Lock()
+	for _, rt := range later {
+		q.timers = append(q.timers, time.AfterFunc(rt.After, func() { b.escalate(q, rt.Driver) }))
+	}
+	b.mu.Unlock()
+	return view, nil
+}
+
+func checkAsk(req *AskRequest) error {
+	if strings.TrimSpace(req.Prompt) == "" {
+		return fmt.Errorf("%w: prompt is required", ErrInvalid)
+	}
+	switch req.Kind {
+	case "":
+		req.Kind = driver.KindText
+		if len(req.Options) > 0 {
+			req.Kind = driver.KindChoice
+		}
+	case driver.KindConfirm, driver.KindText, driver.KindForm:
+	case driver.KindChoice:
+		if len(req.Options) < 2 {
+			return fmt.Errorf("%w: a choice needs at least two options", ErrInvalid)
+		}
+	default:
+		return fmt.Errorf("%w: kind must be confirm, choice, text or form", ErrInvalid)
+	}
+	for i := range req.Options {
+		if req.Options[i].ID == "" {
+			req.Options[i].ID = req.Options[i].Label
+		}
+	}
+	switch req.OnTimeout {
+	case "":
+		req.OnTimeout = "fail"
+		if len(req.Default) > 0 {
+			req.OnTimeout = "default"
+		}
+	case "fail":
+	case "default":
+		if len(req.Default) == 0 {
+			return fmt.Errorf("%w: on_timeout default needs a default", ErrInvalid)
+		}
+	default:
+		return fmt.Errorf("%w: on_timeout must be default or fail", ErrInvalid)
+	}
+	if len(req.Default) > 0 {
+		if err := validate(req.Kind, req.Options, req.Default); err != nil {
+			return fmt.Errorf("default: %w", err)
+		}
+	}
+	return nil
+}
+
+func (b *Broker) askDelivery(v QuestionView) driver.Delivery {
+	d := driver.Delivery{
+		Event: driver.EventAsk, QuestionID: v.ID,
+		Session: driver.Session{ID: v.SessionID, Agent: v.Agent, Principal: v.Principal},
+		Text:    v.Prompt, Kind: v.Kind, Options: v.Options, Default: v.Default,
+		Surface: v.Surface, Urgency: v.Urgency, Sensitive: v.Sensitive,
+	}
+	if b.link != nil {
+		d.AnswerURL = b.link(v.ID, v.Principal, v.Expires)
+	}
+	return d
+}
+
+func (b *Broker) deliverAsk(q *question, name string, d driver.Delivery) {
+	if d.Sensitive {
+		if _, info, ok := b.drivers.Get(name); ok && !info.Capabilities.Secure {
+			// Only the link goes out on an insecure channel.
+			d.Text, d.Options, d.Default, d.Surface, d.Kind = "An agent needs your answer to a sensitive question.", nil, nil, nil, driver.KindText
+		}
+	}
+	ref, ok := b.deliver(name, d)
+	if !ok {
+		return
+	}
+	b.mu.Lock()
+	q.deliveries = append(q.deliveries, delivery{driver: name, ref: ref})
+	b.mu.Unlock()
+}
+
+func (b *Broker) escalate(q *question, name string) {
+	b.mu.Lock()
+	pending := q.Status == StatusPending
+	view := q.QuestionView
+	b.mu.Unlock()
+	if !pending {
+		return
+	}
+	d := b.askDelivery(view)
+	q.out.do(func() { b.deliverAsk(q, name, d) })
+}
+
+// Await waits up to wait for question id to settle and returns it, settled
+// or not. Any session of the question's principal may await it.
+func (b *Broker) Await(ctx context.Context, sessionID, id string, wait time.Duration) (QuestionView, error) {
+	b.mu.Lock()
+	q, err := b.ownQuestion(sessionID, id)
+	if err != nil {
+		b.mu.Unlock()
+		return QuestionView{}, err
+	}
+	done := q.done
+	b.mu.Unlock()
+	if wait > 0 {
+		t := time.NewTimer(wait)
+		defer t.Stop()
+		select {
+		case <-done:
+		case <-t.C:
+		case <-ctx.Done():
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return q.QuestionView, nil
+}
+
+// Cancel withdraws an open question.
+func (b *Broker) Cancel(ctx context.Context, sessionID, id string) (QuestionView, error) {
+	b.mu.Lock()
+	q, err := b.ownQuestion(sessionID, id)
+	b.mu.Unlock()
+	if err != nil {
+		return QuestionView{}, err
+	}
+	return b.settle(q, StatusCancelled, nil)
+}
+
+func (b *Broker) ownQuestion(sessionID, id string) (*question, error) {
+	s, err := b.session(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	q, ok := b.questions[id]
+	if !ok || q.Principal != s.Principal {
+		return nil, fmt.Errorf("%w: question %q", ErrNotFound, id)
+	}
+	return q, nil
+}
+
+// Question returns a question to its principal (the web inbox, a link).
+func (b *Broker) Question(principal, id string) (QuestionView, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	q, ok := b.questions[id]
+	if !ok || q.Principal != principal {
+		return QuestionView{}, fmt.Errorf("%w: question %q", ErrNotFound, id)
+	}
+	return q.QuestionView, nil
+}
+
+// Answer settles a question with value from responder (a user id) via a
+// channel. Only the question's own user may answer; the first answer wins.
+func (b *Broker) Answer(ctx context.Context, id, responder, via string, value json.RawMessage) (QuestionView, error) {
+	b.mu.Lock()
+	q, ok := b.questions[id]
+	if !ok || q.Principal != responder {
+		b.mu.Unlock()
+		return QuestionView{}, fmt.Errorf("%w: question %q", ErrNotFound, id)
+	}
+	kind, options := q.Kind, q.Options
+	b.mu.Unlock()
+	if err := validate(kind, options, value); err != nil {
+		return QuestionView{}, err
+	}
+	return b.settle(q, StatusAnswered, &Answer{Value: value, By: responder, Via: via, At: b.now()})
+}
+
+// AnswerFromDriver takes an answer a driver received, after mapping the
+// responder's identity on that channel to a user.
+func (b *Broker) AnswerFromDriver(ctx context.Context, name string, a driver.Answer) (QuestionView, error) {
+	u := b.cfg.UserByAddress(name, a.Identity)
+	if u == nil {
+		return QuestionView{}, fmt.Errorf("%w: %s identity %q is no known user", ErrForbidden, name, a.Identity)
+	}
+	return b.Answer(ctx, a.QuestionID, u.ID, name, a.Value)
+}
+
+func (b *Broker) expire(id, onTimeout string) {
+	b.mu.Lock()
+	q, ok := b.questions[id]
+	b.mu.Unlock()
+	if !ok {
+		return
+	}
+	if onTimeout == "default" && len(q.Default) > 0 {
+		_, _ = b.settle(q, StatusAnswered, &Answer{Value: q.Default, By: "phei", Via: "timeout", At: b.now(), Defaulted: true})
+		return
+	}
+	_, _ = b.settle(q, StatusExpired, nil)
+}
+
+// settle closes a question once; later answers get ErrSettled.
+func (b *Broker) settle(q *question, status string, a *Answer) (QuestionView, error) {
+	b.mu.Lock()
+	if q.Status != StatusPending {
+		view := q.QuestionView
+		b.mu.Unlock()
+		return view, fmt.Errorf("%w: question %s is %s", ErrSettled, q.ID, view.Status)
+	}
+	q.Status, q.Answer = status, a
+	for _, t := range q.timers {
+		t.Stop()
+	}
+	close(q.done)
+	view := q.QuestionView
+	b.mu.Unlock()
+
+	b.publish(view.Principal, Event{Type: EvQuestionSettled, Question: &view})
+	c := driver.Close{Outcome: status}
+	if a != nil {
+		c.AnsweredBy, c.AnsweredVia = a.By, a.Via
+		if a.Defaulted {
+			c.Outcome = driver.OutcomeExpired
+		}
+	}
+	q.out.do(func() {
+		b.mu.Lock()
+		dels := slices.Clone(q.deliveries)
+		b.mu.Unlock()
+		for _, del := range dels {
+			if drv, _, ok := b.drivers.Get(del.driver); ok {
+				if err := drv.Close(context.Background(), del.ref, c); err != nil {
+					b.log.Warn("close failed", "driver", del.driver, "question", view.ID, "err", err)
+				}
+			}
+		}
+	})
+	return view, nil
+}
+
+// Inbox is what a user's inbox shows: open questions and runs that are
+// active or ended within the last hour.
+func (b *Broker) Inbox(principal string) (questions []QuestionView, runs []RunView) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cutoff := b.now().Add(-time.Hour)
+	for _, q := range b.questions {
+		if q.Principal == principal && q.Status == StatusPending {
+			questions = append(questions, q.QuestionView)
+		}
+	}
+	for _, r := range b.runs {
+		if r.Principal == principal && (r.Ended == nil || r.Ended.After(cutoff)) {
+			runs = append(runs, r.RunView)
+		}
+	}
+	slices.SortFunc(questions, func(a, c QuestionView) int { return a.Created.Compare(c.Created) })
+	slices.SortFunc(runs, func(a, c RunView) int { return c.Updated.Compare(a.Updated) })
+	return questions, runs
+}
+
+// Subscribe streams principal's events until cancel is called. A slow
+// subscriber misses events rather than holding up the broker.
+func (b *Broker) Subscribe(principal string) (<-chan Event, func()) {
+	ch := make(chan Event, 64)
+	b.mu.Lock()
+	if b.subs[principal] == nil {
+		b.subs[principal] = map[chan Event]struct{}{}
+	}
+	b.subs[principal][ch] = struct{}{}
+	b.mu.Unlock()
+	return ch, func() {
+		b.mu.Lock()
+		if _, ok := b.subs[principal][ch]; ok {
+			delete(b.subs[principal], ch)
+			close(ch)
+		}
+		b.mu.Unlock()
+	}
+}
+
+func (b *Broker) publish(principal string, ev Event) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for ch := range b.subs[principal] {
+		select {
+		case ch <- ev:
+		default:
+		}
+	}
+}
+
+// validate checks an answer against the question's kind.
+func validate(kind string, options []driver.Option, value json.RawMessage) error {
+	var v any
+	if err := json.Unmarshal(value, &v); err != nil {
+		return fmt.Errorf("%w: not JSON", ErrInvalid)
+	}
+	switch kind {
+	case driver.KindConfirm:
+		if _, ok := v.(bool); !ok {
+			return fmt.Errorf("%w: a confirm answer is true or false", ErrInvalid)
+		}
+	case driver.KindChoice:
+		s, ok := v.(string)
+		if !ok || !slices.ContainsFunc(options, func(o driver.Option) bool { return o.ID == s }) {
+			return fmt.Errorf("%w: answer one of the option ids", ErrInvalid)
+		}
+	case driver.KindText:
+		if _, ok := v.(string); !ok {
+			return fmt.Errorf("%w: a text answer is a string", ErrInvalid)
+		}
+	case driver.KindForm:
+		if _, ok := v.(map[string]any); !ok {
+			return fmt.Errorf("%w: a form answer is an object", ErrInvalid)
+		}
+	}
+	return nil
+}
+
+func normUrgency(u string) string {
+	switch u {
+	case "low", "high":
+		return u
+	}
+	return "normal"
+}
+
+func urgencyRank(u string) int {
+	switch u {
+	case "low":
+		return 0
+	case "high":
+		return 2
+	case "", "normal":
+		return 1
+	}
+	return 1
+}
+
+func newID(prefix string) string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return prefix + "_" + hex.EncodeToString(b[:])
+}
+
+// serial runs functions one after another in the background, in the order
+// given, so a run's start reaches a channel before its progress and end.
+type serial struct {
+	mu      sync.Mutex
+	queue   []func()
+	running bool
+}
+
+func (s *serial) do(f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.queue = append(s.queue, f)
+	if !s.running {
+		s.running = true
+		go s.loop()
+	}
+}
+
+func (s *serial) loop() {
+	for {
+		s.mu.Lock()
+		if len(s.queue) == 0 {
+			s.running = false
+			s.mu.Unlock()
+			return
+		}
+		f := s.queue[0]
+		s.queue = s.queue[1:]
+		s.mu.Unlock()
+		f()
+	}
+}

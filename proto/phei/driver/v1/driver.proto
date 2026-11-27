@@ -1,0 +1,131 @@
+syntax = "proto3";
+
+// The contract between phei and a channel driver plugin. A driver is a
+// hashicorp/go-plugin gRPC subprocess; phei owns all state (sessions, runs,
+// questions, delivery refs), so a driver can be reloaded at any time.
+package phei.driver.v1;
+
+option go_package = "github.com/dateo/phei/pkg/driverpb";
+
+service Driver {
+  // Describe names the driver and states what it can do.
+  rpc Describe(Empty) returns (Info);
+  // Configure hands the driver its section of the phei config, as JSON.
+  // Called after every (re)start, before any delivery.
+  rpc Configure(ConfigureRequest) returns (Empty);
+  // Deliver sends a new notification or question and returns a ref the
+  // driver can later find it by (a message ts, a mail Message-ID, ...).
+  rpc Deliver(Delivery) returns (DeliveryRef);
+  // Update changes a delivered message in place (progress, "answered by").
+  // Only called when the driver declares edit_in_place.
+  rpc Update(UpdateRequest) returns (Empty);
+  // Close tells the driver a delivery is settled elsewhere or withdrawn.
+  rpc Close(CloseRequest) returns (Empty);
+  // HandleInbound gets an HTTP request phei received on
+  // /inbound/<driver>/..., e.g. a Teams Action.Execute or a webhook.
+  rpc HandleInbound(InboundRequest) returns (InboundResponse);
+  // Answers streams answers the driver receives on its own connections
+  // (Slack socket mode, a Signal daemon, IMAP IDLE).
+  rpc Answers(Empty) returns (stream Answer);
+}
+
+message Empty {}
+
+message Info {
+  string name = 1;
+  string version = 2;
+  Capabilities capabilities = 3;
+  // A2UI component names the driver can render natively.
+  repeated string components = 4;
+}
+
+message Capabilities {
+  bool buttons = 1;
+  bool free_text = 2;
+  bool forms = 3;
+  bool threads = 4;
+  bool edit_in_place = 5;
+  bool inbound = 6;
+  // The channel may carry questions marked sensitive.
+  bool secure = 7;
+}
+
+message ConfigureRequest {
+  bytes config_json = 1;
+}
+
+message Session {
+  string id = 1;
+  string agent = 2;
+  string principal = 3;
+}
+
+message Option {
+  string id = 1;
+  string label = 2;
+}
+
+message Delivery {
+  // start, progress, end, ask
+  string event = 1;
+  string run_id = 2;
+  string question_id = 3;
+  Session session = 4;
+  // The recipient's address on this channel (Slack user id, mail address).
+  string recipient = 5;
+  string title = 6;
+  string text = 7;
+  double percent = 8;
+  // end: success, failure, cancelled
+  string status = 9;
+  string urgency = 10;
+  // ask: confirm, choice, text, form
+  string kind = 11;
+  repeated Option options = 12;
+  bytes default_json = 13;
+  // An A2UI v1.0 surface (JSON array of messages), if the agent sent one.
+  bytes surface_json = 14;
+  // A signed link to answer on phei's web inbox; the fallback for any
+  // channel that cannot take the answer itself.
+  string answer_url = 15;
+  bool sensitive = 16;
+}
+
+message DeliveryRef {
+  string ref = 1;
+}
+
+message UpdateRequest {
+  string ref = 1;
+  Delivery delivery = 2;
+}
+
+message CloseRequest {
+  string ref = 1;
+  // answered, cancelled, expired, ended
+  string outcome = 2;
+  // Who answered and where, for an "answered by" note.
+  string answered_by = 3;
+  string answered_via = 4;
+}
+
+message InboundRequest {
+  string method = 1;
+  string path = 2;
+  map<string, string> header = 3;
+  bytes body = 4;
+}
+
+message InboundResponse {
+  int32 status = 1;
+  map<string, string> header = 2;
+  bytes body = 3;
+  repeated Answer answers = 4;
+}
+
+message Answer {
+  string question_id = 1;
+  // The responder's identity on this channel; phei maps it to a user.
+  string identity = 2;
+  bytes value_json = 3;
+}

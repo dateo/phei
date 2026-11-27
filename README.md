@@ -1,0 +1,205 @@
+# phei
+
+**phei** lets AI agents keep their humans informed and ask them things, wherever
+those humans are: a web inbox, the terminal, Teams, Outlook, Slack, Rocket.Chat,
+mail, Signal, WhatsApp, or any channel a plugin adds.
+
+It is an [MCP](https://modelcontextprotocol.io) server written in Go. One phei
+serves many agent sessions for many users at once.
+
+## The name
+
+Phei is short for **Pheidippides** (Φειδιππίδης, also spelled Philippides), the
+runner of Athens.
+
+In 490 BC, when the Persians landed at Marathon, Athens sent Pheidippides to
+Sparta to **ask for help**. Herodotus says he ran about 240 km in two days, then
+brought back an answer that was not the one Athens hoped for: the Spartans would
+come, but not before the full moon. Later legend has him run the 40 km from the
+battlefield back to Athens to **report the outcome**. He gasped "*Nenikēkamen*",
+"we have won", and died.
+
+Those are this server's two jobs:
+
+| Pheidippides | phei |
+|---|---|
+| ran to Sparta to ask, and came back with an answer that took its time | `ask_user`, `await_answer` |
+| ran to Athens to report how it went | `notify_start`, `notify_progress`, `notify_end` |
+
+Unlike the original, phei is fine with a 24-hour wait for an answer. The plugin
+handshake cookie is `nenikekamen`.
+
+## Tools
+
+| Tool | Does |
+|---|---|
+| `notify_start` | Announces a piece of work and returns a `run_id`. |
+| `notify_progress` | Reports progress. Updates are merged (at most one per `progress_interval`) and edited in place where the channel allows. |
+| `notify_end` | Ends the run with `success`, `failure` or `cancelled` and a summary. |
+| `ask_user` | Asks a `confirm`, `choice`, `text` or `form` question, optionally with an A2UI surface, and waits up to `wait_seconds` (default 20). If nobody answers by then, the result is `pending` with a `question_id`. |
+| `await_answer` | Waits for a pending question again. Any session of the same user can call it, including an agent that reconnected. |
+| `cancel_question` | Withdraws a question. |
+
+People answer in minutes or hours, so `ask_user` never blocks a tool call for
+long. The agent gets `pending`, carries on with work that does not depend on the
+answer, and calls `await_answer` later. Every question has a timeout
+(`timeout_seconds`, by default `defaults.ask_timeout`). When it runs out, phei
+either answers with the agent's `default` or reports `expired`.
+
+## Many sessions, many users
+
+```
+ claude-code ──┐                      ┌── inbox (web, TUI)
+ cursor ───────┤  alice's token       ├── teams / outlook
+ codex ────────┤ ───────────►  phei  ─┼── slack, rocket.chat
+ a CI agent ───┘  bob's token         ├── mail
+                                      └── signal, whatsapp, plugins …
+```
+
+- **Over streamable HTTP** (`phei serve`), every agent connects to `/mcp` with a
+  bearer token. The token names the **user** and every MCP session belongs to
+  that user. The MCP SDK refuses to let another token take a session over.
+- **The user is the security boundary.** A session sees only its user's runs and
+  questions. Only that user can answer, and only from an address configured for
+  them on the channel (an answer from an unknown Slack user is refused). A
+  reconnected agent of the same user can still await an earlier question.
+- **The session is the context.** Every message says which agent and session it
+  comes from, so a user with three agents running knows who is asking.
+- **The first answer wins.** A question can go out on several channels, and
+  escalate to more over time (`after:`). The first valid answer settles it, and
+  every other channel's message is closed or updated ("answered by alice via
+  teams").
+- When a session ends, its active runs become `abandoned`. Its open questions
+  stay open until they time out.
+- **Over stdio** (`phei serve --stdio --user alice`) there is one session. phei
+  also serves the inbox on `listen` if that port is free. If another phei holds
+  the port, answers must come through a channel.
+
+## Channels
+
+Each channel is a **driver**. The `inbox` and `log` drivers are built in.
+Everything else is a plugin: a `phei-driver-<name>` binary in `plugin_dir`, run
+as a [hashicorp/go-plugin](https://github.com/hashicorp/go-plugin) gRPC
+subprocess.
+
+- **Hot reload.** The plugin directory is watched. When a binary is dropped in
+  or replaced, it is started, configured and swapped in, and the old generation
+  is stopped. A plugin that dies is restarted on the next delivery.
+- **phei owns all state** (sessions, runs, questions, message refs), so a reload
+  loses nothing.
+- **phei owns all inbound HTTP.** Channel callbacks arrive at
+  `/inbound/<driver>/…` and are handed to the driver's `HandleInbound`. Plugins
+  never open ports. Channels with their own connection (Slack socket mode, a
+  Signal daemon, IMAP IDLE) stream answers back over `Answers`.
+- **Capabilities** (`buttons`, `freeText`, `forms`, `editInPlace`, `inbound`,
+  `secure`) tell phei what a channel can do. A `sensitive` question sends only an
+  answer link to an insecure channel.
+- **Every question carries a signed answer link** to the web inbox. It is the
+  fallback for any channel that cannot take the answer itself.
+
+Planned drivers:
+
+| Driver | How |
+|---|---|
+| `teams` | Bot Framework bot, Adaptive Cards with Universal Actions (`Action.Execute`); progress updates the card in place |
+| `outlook` | Mail with an Adaptive Card (Actionable Messages, through the same bot) plus an HTML body with the answer link for clients without cards |
+| `slack` | Socket Mode (no public endpoint), Block Kit, `chat.update` for progress |
+| `rocketchat` | REST plus realtime API |
+| `mail` | SMTP out, IMAP IDLE in; replies matched by a token in the address |
+| `signal` | `signal-cli` in JSON-RPC daemon mode with its own number |
+| `whatsapp` | WhatsApp Business Cloud API. Outside the 24-hour window only approved templates can be sent, and interactive replies allow at most 3 buttons or a 10-row list |
+
+SMS is left out for now.
+
+### A2UI
+
+A question can carry an [A2UI](https://a2ui.org) v1.0 surface: tables, forms,
+choice pickers. Each driver renders what it can (Adaptive Cards for Teams and
+Outlook, Block Kit for Slack, the TUI natively) and degrades the rest to the
+plain question plus the answer link.
+
+### Writing a driver
+
+```go
+package main
+
+import (
+	"context"
+
+	"github.com/dateo/phei/pkg/driver"
+	"github.com/dateo/phei/pkg/sdk"
+)
+
+type myDriver struct{ driver.Base }
+
+func (myDriver) Describe(context.Context) (driver.Info, error) {
+	return driver.Info{Name: "my", Capabilities: driver.Capabilities{Buttons: true}}, nil
+}
+
+func (myDriver) Deliver(ctx context.Context, d driver.Delivery) (string, error) {
+	// post d to the channel, return the message's id
+	return "", nil
+}
+
+func main() { sdk.Serve(myDriver{}) }
+```
+
+Build it as `phei-driver-my` into `plugin_dir`. Its section under `drivers.my`
+in the config reaches `Configure` as JSON. `examples/phei-driver-echo` is a
+complete, minimal example. The gRPC contract is
+`proto/phei/driver/v1/driver.proto`, so drivers can be written in other
+languages too.
+
+A driver that takes callbacks **must verify them** (Teams' bearer JWT, Slack's
+signing secret, …). phei trusts the identity a driver reports, and then only if
+it matches a configured address.
+
+## Quick start
+
+```sh
+go build -o phei ./cmd/phei
+./phei token                     # prints a token and its token_sha256
+cp phei.example.yaml phei.yaml   # put the hash under your user
+./phei serve
+```
+
+Open `http://127.0.0.1:7777` and log in with the token. Then point an agent at
+it, for example Claude Code:
+
+```sh
+claude mcp add --transport http phei http://127.0.0.1:7777/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+or, for a single local agent, use stdio:
+
+```sh
+claude mcp add phei -- /path/to/phei serve --stdio -c /path/to/phei.yaml
+```
+
+## Development
+
+```sh
+go test -race ./...
+go run ./hack/protogen   # regenerate pkg/driverpb after changing the proto (no protoc needed)
+```
+
+## Status
+
+Early. Working:
+
+- the broker (multi-session, multi-user, routing, escalation, timeouts, first answer wins)
+- the MCP tools over HTTP and stdio
+- the web inbox with live updates and signed answer links
+- the plugin host with hot reload, and the echo example
+
+Next:
+
+- the TUI (bubbletea)
+- persistence (pending questions do not survive a restart yet)
+- the channel drivers listed above
+- plugin signature checks
+
+## License
+
+[Apache License 2.0](LICENSE)

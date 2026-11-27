@@ -1,0 +1,159 @@
+// Command phei is the server: MCP (streamable HTTP for many sessions and
+// users, or stdio for one), the web inbox, and the channel drivers.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/spf13/cobra"
+
+	"github.com/dateo/phei/internal/broker"
+	"github.com/dateo/phei/internal/config"
+	"github.com/dateo/phei/internal/drivers"
+	"github.com/dateo/phei/internal/mcpserver"
+	"github.com/dateo/phei/internal/plugins"
+	"github.com/dateo/phei/internal/web"
+	"github.com/dateo/phei/pkg/driver"
+)
+
+var version = "dev"
+
+func main() {
+	root := &cobra.Command{Use: "phei", Short: "Lets agents report progress to and ask questions of their humans", SilenceUsage: true}
+	root.AddCommand(serveCmd(), tokenCmd(), versionCmd())
+	if err := root.Execute(); err != nil {
+		os.Exit(1)
+	}
+}
+
+func versionCmd() *cobra.Command {
+	return &cobra.Command{Use: "version", Short: "Print the version", Run: func(*cobra.Command, []string) {
+		fmt.Println(version)
+	}}
+}
+
+func tokenCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "token",
+		Short: "Make a new access token and the hash to put in token_sha256",
+		RunE: func(*cobra.Command, []string) error {
+			b := make([]byte, 24)
+			if _, err := rand.Read(b); err != nil {
+				return err
+			}
+			tok := "phei_" + base64.RawURLEncoding.EncodeToString(b)
+			sum := sha256.Sum256([]byte(tok))
+			fmt.Printf("token:        %s\ntoken_sha256: %s\n", tok, hex.EncodeToString(sum[:]))
+			return nil
+		},
+	}
+}
+
+func serveCmd() *cobra.Command {
+	var cfgPath, user string
+	var stdio bool
+	cmd := &cobra.Command{
+		Use:   "serve",
+		Short: "Run phei",
+		Long: "Without --stdio phei serves MCP on <listen>/mcp for any number of sessions; each agent connects with its user's\n" +
+			"bearer token. With --stdio it serves one session on stdin/stdout for --user, and the inbox on <listen> if free.",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return serve(cmd.Context(), cfgPath, stdio, user)
+		},
+	}
+	cmd.Flags().StringVarP(&cfgPath, "config", "c", "phei.yaml", "config file")
+	cmd.Flags().BoolVar(&stdio, "stdio", false, "serve one MCP session on stdin/stdout")
+	cmd.Flags().StringVar(&user, "user", "", "the user of the stdio session (default: the only configured user)")
+	return cmd
+}
+
+func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
+	// stdout is the MCP transport in stdio mode: log to stderr, always.
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return err
+	}
+	if stdio && user == "" {
+		if len(cfg.Users) != 1 {
+			return errors.New("--stdio needs --user when more than one user is configured")
+		}
+		user = cfg.Users[0].ID
+	}
+	if stdio && cfg.User(user) == nil {
+		return fmt.Errorf("unknown user %q", user)
+	}
+
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// The broker needs the drivers and the answer links; the plugin host
+	// needs the broker to hand answers to. Close the loop through b.
+	var b *broker.Broker
+	host := plugins.New(cfg, log, func(ctx context.Context, name string, a driver.Answer) {
+		if _, err := b.AnswerFromDriver(ctx, name, a); err != nil {
+			log.Info("answer refused", "driver", name, "question", a.QuestionID, "err", err)
+		}
+	})
+	defer host.Close()
+	httpSrv := web.New(cfg, host, log)
+	b = broker.New(cfg, host, httpSrv.Link, log)
+	httpSrv.SetBroker(b)
+
+	for _, d := range []driver.Driver{drivers.Inbox{}, drivers.Log{Logger: log.With("driver", "log")}} {
+		if err := host.Register(ctx, d); err != nil {
+			return err
+		}
+	}
+	if err := host.Start(ctx); err != nil {
+		return fmt.Errorf("plugins: %w", err)
+	}
+
+	mcpSrv := mcpserver.New(b, version, user)
+	shared := mcpSrv.MCP()
+	srv := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           httpSrv.Handler(func(*http.Request) *mcp.Server { return shared }),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	errc := make(chan error, 1)
+	go func() {
+		log.Info("phei listening", "addr", cfg.Listen, "public_url", cfg.PublicURL, "version", version)
+		errc <- srv.ListenAndServe()
+	}()
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}()
+
+	if stdio {
+		go func() {
+			if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
+				// Another phei holds the port: this session still works,
+				// but answers must come through a channel, not this inbox.
+				log.Warn("inbox not served", "err", err)
+			}
+		}()
+		return mcpSrv.MCP().Run(ctx, &mcp.StdioTransport{})
+	}
+	select {
+	case <-ctx.Done():
+		return nil
+	case err := <-errc:
+		return err
+	}
+}
