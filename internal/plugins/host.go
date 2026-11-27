@@ -10,6 +10,7 @@
 package plugins
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -225,6 +226,9 @@ func (h *Host) load(ctx context.Context, path string) {
 		Cmd:              exec.Command(path),
 		AllowedProtocols: []plugin.Protocol{plugin.ProtocolGRPC},
 		Logger:           hclog.New(&hclog.LoggerOptions{Name: "plugin." + name, Level: hclog.Info}),
+		// What the plugin writes to its stdout and stderr comes over gRPC.
+		SyncStdout: &pluginOutput{log: h.log, plugin: name},
+		SyncStderr: &pluginOutput{log: h.log, plugin: name},
 	})
 	fail := func(err error) {
 		client.Kill()
@@ -364,4 +368,34 @@ func (h *Host) Close() {
 		}
 		delete(h.channels, name)
 	}
+}
+
+// pluginOutput logs what a plugin writes, a line at a time.
+type pluginOutput struct {
+	log    *slog.Logger
+	plugin string
+
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (w *pluginOutput) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.buf = append(w.buf, p...)
+	for {
+		i := bytes.IndexByte(w.buf, '\n')
+		if i < 0 {
+			break
+		}
+		if line := strings.TrimSpace(string(w.buf[:i])); line != "" {
+			w.log.Info("plugin output", "plugin", w.plugin, "line", line)
+		}
+		w.buf = w.buf[i+1:]
+	}
+	if len(w.buf) > 64<<10 {
+		w.log.Info("plugin output", "plugin", w.plugin, "line", string(w.buf))
+		w.buf = nil
+	}
+	return len(p), nil
 }
