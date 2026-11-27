@@ -70,6 +70,18 @@ drivers:
   # slack:
   #   bot_token_env: PHEI_SLACK_BOT_TOKEN
   #   app_token_env: PHEI_SLACK_APP_TOKEN
+  # Mail, see docs/mail.md. Users need addresses.mail.
+  # mail:
+  #   from: "phei <phei@example.com>"
+  #   secret_env: PHEI_MAIL_SECRET
+  #   smtp:
+  #     host: smtp.example.com
+  #     username: phei@example.com
+  #     password_env: PHEI_MAIL_PASSWORD
+  #   imap:
+  #     host: imap.example.com
+  #     username: phei@example.com
+  #     password_env: PHEI_MAIL_PASSWORD
   # Rocket.Chat, see docs/rocketchat.md. Users need addresses.rocketchat
   # (their username).
   # rocketchat:
