@@ -209,11 +209,42 @@ func (c *Config) UserByOIDC(v string) *User {
 // UserByAddress returns the user whose address on driver is identity, or nil.
 func (c *Config) UserByAddress(driver, identity string) *User {
 	for i := range c.Users {
-		if a, ok := c.Users[i].Addresses[driver]; ok && strings.EqualFold(a, identity) {
+		if a, ok := c.Users[i].Addresses[driver]; ok && SameAddress(a, identity) {
 			return &c.Users[i]
 		}
 	}
 	return nil
+}
+
+// SameAddress compares addresses ignoring case; phone numbers compare by
+// their digits, so "+49 151 2345678" is "491512345678" as WhatsApp has it.
+func SameAddress(a, b string) bool {
+	if strings.EqualFold(a, b) {
+		return true
+	}
+	da, ok := phoneDigits(a)
+	if !ok {
+		return false
+	}
+	db, ok := phoneDigits(b)
+	return ok && da == db
+}
+
+// phoneDigits is the digits of an international phone number written with
+// an optional leading + and spaces, dashes, dots or parentheses.
+func phoneDigits(s string) (string, bool) {
+	s = strings.TrimPrefix(strings.TrimSpace(s), "+")
+	var d strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+			d.WriteRune(r)
+		case r == ' ' || r == '-' || r == '.' || r == '(' || r == ')':
+		default:
+			return "", false
+		}
+	}
+	return d.String(), d.Len() >= 7
 }
 
 // DriverConfig is a driver's section as JSON, the form a plugin receives.
