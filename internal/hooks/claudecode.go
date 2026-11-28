@@ -79,6 +79,7 @@ func (h *ClaudeCode) SetTeams(m *teams.Manager) { h.teams = m }
 
 // local is what `phei hook` adds about the machine it runs on.
 type local struct {
+	Agent     string  `json:"agent"` // $PHEI_AGENT: the agent's name, e.g. claude-2
 	Host      string  `json:"host"`
 	GitRoot   string  `json:"git_root"`
 	Repo      string  `json:"repo"`
@@ -110,6 +111,15 @@ type input struct {
 }
 
 // headless is a session nobody watches: a worker's.
+// agent is the session's agent name: $PHEI_AGENT as `phei hook` sends it,
+// so one user's Claude Codes can be told apart, else claude-code.
+func (in input) agent() string {
+	if broker.AgentName.MatchString(in.Phei.Agent) {
+		return in.Phei.Agent
+	}
+	return "claude-code"
+}
+
 func (in input) headless() bool { return in.Phei.Task != "" || in.Phei.Worker != "" }
 
 // Handle answers one hook event of principal's Claude Code. wait is how long
@@ -137,7 +147,7 @@ func (h *ClaudeCode) Handle(ctx context.Context, principal string, body []byte, 
 		h.b.CloseSession(sid)
 		return nil, nil
 	}
-	if _, err := h.b.OpenSession(sid, principal, "claude-code"); err != nil {
+	if _, err := h.b.OpenSession(sid, principal, in.agent()); err != nil {
 		return nil, err
 	}
 	s := h.session(sid)

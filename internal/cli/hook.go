@@ -54,15 +54,16 @@ func hookCmd() *cobra.Command {
 	return cmd
 }
 
-// withLocal adds what phei can only learn on this machine: where the agent
-// works (the repository, for its team), the host's load, and the team,
-// task or worker it was started for. Unreadable input passes as it is.
+// withLocal adds what phei can only learn on this machine: the agent's name
+// ($PHEI_AGENT), where it works (the repository, for its team), the host's
+// load, and the team, task or worker it was started for. Unreadable input
+// passes as it is.
 func withLocal(body []byte) []byte {
 	var ev map[string]any
 	if json.Unmarshal(body, &ev) != nil {
 		return body
 	}
-	l := map[string]any{"team": os.Getenv("PHEI_TEAM"), "task": os.Getenv("PHEI_TASK"), "worker": os.Getenv("PHEI_WORKER")}
+	l := map[string]any{"agent": os.Getenv("PHEI_AGENT"), "team": os.Getenv("PHEI_TEAM"), "task": os.Getenv("PHEI_TASK"), "worker": os.Getenv("PHEI_WORKER")}
 	l["host"], _ = os.Hostname()
 	l["load1"], l["mem_free_mb"] = hostLoad()
 	switch ev["hook_event_name"] {

@@ -88,8 +88,13 @@ with `PHEI_URL` and `PHEI_TOKEN` in the environment for the hooks.
   (`phei hook --wait`), within the hooks' one-hour timeout. Claude Code shows
   "phei" in the spinner meanwhile.
 - **Sessions.** Each Claude Code session is a phei session `cc-<session id>`
-  of agent `claude-code`. Claude's own MCP connection is a second session of
-  yours. It can report on the turn's run, because any session of yours can.
+  of agent `claude-code`, or of the name in `$PHEI_AGENT` (letters, digits,
+  `.`, `_`, `-`, up to 64), so several Claude Codes of yours, e.g. one per
+  container, can be told apart in the inbox and in teams. Claude's own MCP
+  connection is a second session of yours, of the same name: the plugin sends
+  `$PHEI_AGENT` as the header `X-Phei-Agent` (without it, the session is named
+  after the client, e.g. `claude-code 2.1.311`). It can report on the turn's
+  run, because any session of yours can.
 - **Privacy.** The run's title is the first line of your prompt, and a waiting
   turn shows Claude's last message: both go to your channels. Permission
   questions show the command or file, and are marked sensitive: channels that
