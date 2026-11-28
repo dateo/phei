@@ -364,3 +364,63 @@ func TestRestart(t *testing.T) {
 		t.Fatal("the old task is still stored")
 	}
 }
+
+// TestTheHumanChoosesTheLeader: the human makes any member that isn't a
+// worker lead; pinned, the choice holds against agents and silence, and
+// ends only with the leader's session.
+func TestTheHumanChoosesTheLeader(t *testing.T) {
+	b, m := setup(t, nil)
+	open(t, b, "alice", "a1", "a2", "a3", "w")
+	open(t, b, "bob", "b1")
+	team, _ := m.Join("alice", "a2", "", "a1", false)
+	m.Join("alice", "a3", team.ID, "", false)
+	m.Join("alice", "w", team.ID, "", true)
+
+	if _, err := m.SetLeader("bob", team.Name, "a2", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("bob chose alice's leader: %v", err)
+	}
+	if _, err := m.SetLeader("alice", team.Name, "w", true); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a worker leads: %v", err)
+	}
+	if _, err := m.SetLeader("alice", team.Name, "b1", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("bob's agent leads alice's team: %v", err)
+	}
+	got, err := m.SetLeader("alice", team.Name, "a2", true)
+	if err != nil || got.Leader() != "a2" || got.Pinned != "a2" {
+		t.Fatalf("set: %+v %v", got, err)
+	}
+	if msg := messages(b, "a2"); len(msg) != 1 || !strings.Contains(msg[0].Text, "The human made you the leader") {
+		t.Fatalf("new leader got %+v", msg)
+	}
+	if msg := messages(b, "a1"); len(msg) != 1 || !strings.Contains(msg[0].Text, "you are a member now") {
+		t.Fatalf("old leader got %+v", msg)
+	}
+
+	// Agents can't move a pinned lead, not even the leader itself.
+	if _, err := m.Lead("alice", "a2", "a1"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("the leader handed over a pinned lead: %v", err)
+	}
+	if _, err := m.Lead("alice", "a3", ""); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a member took a pinned lead: %v", err)
+	}
+	// Silence doesn't end it: only the session ending does.
+	m.LeaderTTL = time.Nanosecond
+	if got, _ := m.TeamOf("a1"); got.Leader() != "a2" {
+		t.Fatalf("a silent pinned leader lost the lead: %+v", got)
+	}
+	m.LeaderTTL = time.Hour
+	b.CloseSession("a2")
+	got, _ = m.TeamOf("a1")
+	if got.Leader() != "a1" || got.Pinned != "" {
+		t.Fatalf("after the pinned leader ended: %+v", got)
+	}
+
+	// Unpinned, it is an ordinary leader.
+	got, _ = m.SetLeader("alice", team.ID, "a3", false)
+	if got.Leader() != "a3" || got.Pinned != "" {
+		t.Fatalf("unpinned: %+v", got)
+	}
+	if got, err := m.Lead("alice", "a3", "a1"); err != nil || got.Leader() != "a1" {
+		t.Fatalf("hand-over of an unpinned lead: %+v %v", got, err)
+	}
+}

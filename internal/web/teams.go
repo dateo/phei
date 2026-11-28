@@ -16,6 +16,7 @@ func (s *Server) SetTeams(m *teams.Manager) { s.teams = m }
 
 func (s *Server) teamRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/teams", s.authed(s.listTeams))
+	mux.HandleFunc("POST /api/teams/{team}/leader", s.authed(s.setLeader))
 	mux.HandleFunc("POST /api/teams/workers", s.authed(s.registerWorker))
 	mux.HandleFunc("POST /api/teams/workers/{id}/next", s.authed(s.nextTask))
 	mux.HandleFunc("DELETE /api/teams/workers/{id}", s.authed(s.leaveWorker))
@@ -42,6 +43,28 @@ func (s *Server) listTeams(w http.ResponseWriter, r *http.Request, p string) {
 		}
 	}
 	writeJSON(w, out)
+}
+
+// setLeader makes an agent lead the user's team: {session_id, pin}; pin
+// (default true) keeps agents from moving the lead away from it.
+func (s *Server) setLeader(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	var in struct {
+		SessionID string `json:"session_id"`
+		Pin       *bool  `json:"pin"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in); err != nil || in.SessionID == "" {
+		writeErr(w, http.StatusBadRequest, "send {\"session_id\": the member to lead, \"pin\": true (default) or false}")
+		return
+	}
+	t, err := s.teams.SetLeader(p, r.PathValue("team"), in.SessionID, in.Pin == nil || *in.Pin)
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	writeJSON(w, t)
 }
 
 var workerName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)

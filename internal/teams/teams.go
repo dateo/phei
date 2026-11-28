@@ -66,12 +66,15 @@ type Member struct {
 
 // Team is a group of one user's agents.
 type Team struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Principal string    `json:"principal"`
-	Repo      string    `json:"repo,omitempty"`
-	Members   []Member  `json:"members"`
-	Created   time.Time `json:"created"`
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Principal string   `json:"principal"`
+	Repo      string   `json:"repo,omitempty"`
+	Members   []Member `json:"members"`
+	// Pinned is the leader the human chose: agents can't move the lead
+	// away from it, and phei hands it on only when its session ends.
+	Pinned  string    `json:"pinned,omitempty"`
+	Created time.Time `json:"created"`
 }
 
 // Leader is the team's leading session, or "".
@@ -439,9 +442,14 @@ func (m *Manager) Lead(principal, sid, to string) (Team, error) {
 		return Team{}, fmt.Errorf("%w: not in a team", ErrInvalid)
 	}
 	t := m.teams[id]
-	leader := t.Leader()
+	leader, pinned := t.Leader(), t.Pinned
 	m.mu.Unlock()
 	next := cmp.Or(to, sid)
+	if pinned != "" && pinned == leader && next != leader {
+		if s, ok := m.session(principal, leader); !ok || !s.Closed {
+			return Team{}, fmt.Errorf("%w: the human chose %s to lead this team; only they can change that", ErrForbidden, m.Label(leader))
+		}
+	}
 	switch {
 	case leader == sid && to == "":
 		return m.team(id), nil
@@ -494,11 +502,65 @@ func (m *Manager) ensureLeader(id string) {
 		return
 	}
 	if l := t.Leader(); l != "" {
-		if s, ok := m.session(t.Principal, l); ok && m.alive(s) {
+		s, ok := m.session(t.Principal, l)
+		if ok && m.alive(s) {
 			return
+		}
+		if l == t.Pinned && (!ok || !s.Closed) {
+			return // the human's choice holds while its session isn't over
 		}
 	}
 	m.elect(id)
+}
+
+// SetLeader makes sid lead the human's team (its id or name), pinned
+// unless pin is false. Both leaders learn of it.
+func (m *Manager) SetLeader(principal, team, sid string, pin bool) (Team, error) {
+	s, ok := m.session(principal, sid)
+	if !ok || s.Closed {
+		return Team{}, fmt.Errorf("%w: no connected agent session %q", ErrNotFound, sid)
+	}
+	m.mu.Lock()
+	var t *Team
+	for _, x := range m.teams {
+		if x.Principal == principal && (x.ID == team || x.Name == team) {
+			t = x
+		}
+	}
+	if t == nil {
+		m.mu.Unlock()
+		return Team{}, fmt.Errorf("%w: team %q", ErrNotFound, team)
+	}
+	nm := t.member(sid)
+	if nm == nil || nm.Worker {
+		m.mu.Unlock()
+		return Team{}, fmt.Errorf("%w: %s is no member of %s that can lead", ErrInvalid, sid, t.Name)
+	}
+	old := t.Leader()
+	for i := range t.Members {
+		t.Members[i].Role = RoleMember
+	}
+	nm.Role = RoleLeader
+	t.Pinned = ""
+	if pin {
+		t.Pinned = sid
+	}
+	m.saveTeam(t)
+	view := t.clone()
+	m.mu.Unlock()
+
+	how := ""
+	if pin {
+		how = " Agents can't move the lead away from you; only the human can."
+	}
+	_, _ = m.b.SendAgentMessage(sid, sid, broker.AgentMessage{Kind: broker.MsgNote,
+		Text: fmt.Sprintf("The human made you the leader of team %s. Subordinates' questions come to you first.%s", view.Name, how)})
+	if old != "" && old != sid {
+		_, _ = m.b.SendAgentMessage(old, old, broker.AgentMessage{Kind: broker.MsgNote,
+			Text: fmt.Sprintf("The human made %s the leader of team %s; you are a member now.", m.Label(sid), view.Name)})
+	}
+	m.log.Info("team leader set by the human", "team", view.ID, "from", old, "to", sid, "pinned", pin)
+	return view, nil
 }
 
 // elect makes the longest-standing live member that isn't a worker lead.
@@ -528,6 +590,9 @@ func (m *Manager) elect(id string) {
 		if tt.Members[i].SessionID == next {
 			tt.Members[i].Role = RoleLeader
 		}
+	}
+	if tt.Pinned != next {
+		tt.Pinned = "" // the human's choice is gone
 	}
 	m.saveTeam(tt)
 	m.mu.Unlock()

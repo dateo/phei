@@ -121,3 +121,38 @@ func TestTeamOverMCP(t *testing.T) {
 		t.Fatalf("teams: %s", body)
 	}
 }
+
+// TestUserSetsTheLeader: the human makes an agent lead over the API; the
+// agents can't move a pinned lead, and the new leader is told.
+func TestUserSetsTheLeader(t *testing.T) {
+	srv := startTeams(t)
+	first, second := connect(t, srv.URL, "tok-alice", "claude-code"), connect(t, srv.URL, "tok-alice", "codex")
+	team := call(t, first, "team_membership", map[string]any{"action": "start", "name": "shop"})["team"].(map[string]any)
+	firstID := team["members"].([]any)[0].(map[string]any)["sessionId"].(string)
+	joined := call(t, second, "team_membership", map[string]any{"action": "join", "session_id": firstID})["team"].(map[string]any)
+	secondID := joined["members"].([]any)[1].(map[string]any)["sessionId"].(string)
+
+	if code, _ := api(t, http.MethodPost, srv.URL+"/api/teams/shop/leader", "tok-alice", map[string]any{}); code != http.StatusBadRequest {
+		t.Fatalf("no session: %d", code)
+	}
+	if code, _ := api(t, http.MethodPost, srv.URL+"/api/teams/nope/leader", "tok-alice", map[string]any{"session_id": secondID}); code != http.StatusNotFound {
+		t.Fatalf("unknown team: %d", code)
+	}
+	code, got := api(t, http.MethodPost, srv.URL+"/api/teams/shop/leader", "tok-alice", map[string]any{"session_id": secondID})
+	if code != http.StatusOK || got["pinned"] != secondID {
+		t.Fatalf("set: %d %v", code, got)
+	}
+	status := call(t, second, "team_status", nil)
+	if status["team"].(map[string]any)["role"] != "leader" {
+		t.Fatalf("second's role: %v", status)
+	}
+	notes, _ := status["from_agents"].([]any)
+	if len(notes) != 1 || !strings.Contains(notes[0].(map[string]any)["text"].(string), "The human made you the leader") {
+		t.Fatalf("second was told %v", notes)
+	}
+	res, err := first.CallTool(context.Background(), &mcp.CallToolParams{Name: "team_membership",
+		Arguments: map[string]any{"action": "lead"}})
+	if err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "only they can change that") {
+		t.Fatalf("an agent took the pinned lead: %v %+v", err, res)
+	}
+}
