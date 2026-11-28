@@ -125,7 +125,9 @@ The leader is the team's first agent. When its session ends or stays silent for
 told so. The leader can hand over (`team_membership lead` with a session id),
 and a member can take over a silent leader.
 
-**You can choose the leader yourself:**
+**You can choose the leader yourself.** In the web inbox, the **Teams** page lists
+your teams with each member's role, state, current work and pressure. Use **Make
+leader** on a member, and **Pin** / **Unpin** on the leader. Or from a terminal:
 
 ```sh
 phei team                          # the members, with their session ids

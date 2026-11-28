@@ -553,8 +553,14 @@ func (m *Manager) SetLeader(principal, team, sid string, pin bool) (Team, error)
 	if pin {
 		how = " Agents can't move the lead away from you; only the human can."
 	}
-	_, _ = m.b.SendAgentMessage(sid, sid, broker.AgentMessage{Kind: broker.MsgNote,
-		Text: fmt.Sprintf("The human made you the leader of team %s. Subordinates' questions come to you first.%s", view.Name, how)})
+	text := fmt.Sprintf("The human made you the leader of team %s. Subordinates' questions come to you first.%s", view.Name, how)
+	if old == sid { // only the pin changed
+		text = fmt.Sprintf("The human unpinned your lead of team %s: you lead it as before, and may hand it on.", view.Name)
+		if pin {
+			text = fmt.Sprintf("The human pinned your lead of team %s.%s", view.Name, how)
+		}
+	}
+	_, _ = m.b.SendAgentMessage(sid, sid, broker.AgentMessage{Kind: broker.MsgNote, Text: text})
 	if old != "" && old != sid {
 		_, _ = m.b.SendAgentMessage(old, old, broker.AgentMessage{Kind: broker.MsgNote,
 			Text: fmt.Sprintf("The human made %s the leader of team %s; you are a member now.", m.Label(sid), view.Name)})

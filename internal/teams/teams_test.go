@@ -415,6 +415,15 @@ func TestTheHumanChoosesTheLeader(t *testing.T) {
 		t.Fatalf("after the pinned leader ended: %+v", got)
 	}
 
+	// Pinning the leader there is only tells it so.
+	messages(b, "a1")
+	if got, _ := m.SetLeader("alice", team.ID, "a1", true); got.Pinned != "a1" {
+		t.Fatalf("pin: %+v", got)
+	}
+	if msg := messages(b, "a1"); len(msg) != 1 || !strings.HasPrefix(msg[0].Text, "The human pinned your lead") {
+		t.Fatalf("pinned leader got %+v", msg)
+	}
+
 	// Unpinned, it is an ordinary leader.
 	got, _ = m.SetLeader("alice", team.ID, "a3", false)
 	if got.Leader() != "a3" || got.Pinned != "" {
