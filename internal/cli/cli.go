@@ -25,6 +25,7 @@ import (
 	"gitlab.autonubil.net/czeumer/phei/internal/broker"
 	"gitlab.autonubil.net/czeumer/phei/internal/config"
 	"gitlab.autonubil.net/czeumer/phei/internal/drivers"
+	"gitlab.autonubil.net/czeumer/phei/internal/hooks"
 	"gitlab.autonubil.net/czeumer/phei/internal/mcpserver"
 	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
 	"gitlab.autonubil.net/czeumer/phei/internal/settings"
@@ -44,7 +45,7 @@ var Version = "dev"
 // Main runs the phei command with os.Args and exits on failure.
 func Main() {
 	root := &cobra.Command{Use: "phei", Short: "Lets agents report progress to and ask questions of their humans", SilenceUsage: true}
-	root.AddCommand(serveCmd(), tuiCmd(), settingsCmd(), usageCmd(), tokenCmd(), versionCmd())
+	root.AddCommand(serveCmd(), tuiCmd(), settingsCmd(), usageCmd(), hookCmd(), tokenCmd(), versionCmd())
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}
@@ -311,6 +312,7 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
 	httpSrv.SetUsage(use)
 	b = broker.New(cfg, host, httpSrv.Link, log)
 	httpSrv.SetBroker(b)
+	httpSrv.SetHooks(hooks.NewClaudeCode(b, set, log))
 
 	for _, d := range []driver.Driver{drivers.Inbox{}, drivers.Log{Logger: log.With("driver", "log")}} {
 		if err := host.Register(ctx, d); err != nil {

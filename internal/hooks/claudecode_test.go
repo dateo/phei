@@ -1,0 +1,313 @@
+package hooks
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"gitlab.autonubil.net/czeumer/phei/internal/broker"
+	"gitlab.autonubil.net/czeumer/phei/internal/config"
+	"gitlab.autonubil.net/czeumer/phei/internal/drivers"
+	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
+	"gitlab.autonubil.net/czeumer/phei/internal/settings"
+	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+)
+
+// fixture is phei with one user, alice, reached through the inbox.
+type fixture struct {
+	t   *testing.T
+	b   *broker.Broker
+	h   *ClaudeCode
+	set *settings.Manager
+}
+
+func setup(t *testing.T, mode string) *fixture {
+	t.Helper()
+	cfg := &config.Config{Secret: "test", Defaults: config.Defaults{AskTimeout: time.Hour, ProgressInterval: time.Millisecond},
+		Users: []config.User{{ID: "alice", Routes: []config.Route{{Driver: "inbox"}}}}}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var b *broker.Broker
+	host := plugins.New(cfg, log, func(ctx context.Context, name string, a driver.Answer) driver.AnswerResult {
+		return b.AnswerResult(ctx, name, a)
+	})
+	t.Cleanup(host.Close)
+	b = broker.New(cfg, host, func(string, string, time.Time) string { return "" }, log)
+	if err := host.Register(context.Background(), drivers.Inbox{}); err != nil {
+		t.Fatal(err)
+	}
+	set, _ := settings.New(nil)
+	if _, err := set.SetQuestionMode("alice", mode); err != nil {
+		t.Fatal(err)
+	}
+	h := NewClaudeCode(b, set, log)
+	h.Poll = 5 * time.Millisecond
+	return &fixture{t: t, b: b, h: h, set: set}
+}
+
+// event sends a hook event of session s1 and returns the hook's output.
+func (f *fixture) event(name string, fields map[string]any, wait time.Duration) map[string]any {
+	f.t.Helper()
+	in := map[string]any{"session_id": "s1", "hook_event_name": name, "cwd": "/home/alice/shop"}
+	for k, v := range fields {
+		in[k] = v
+	}
+	body, _ := json.Marshal(in)
+	out, err := f.h.Handle(context.Background(), "alice", body, wait)
+	if err != nil {
+		f.t.Fatalf("%s: %v", name, err)
+	}
+	return out
+}
+
+func (f *fixture) run(id string) broker.RunView {
+	f.t.Helper()
+	_, runs := f.b.Inbox("alice")
+	for _, r := range runs {
+		if r.ID == id {
+			return r
+		}
+	}
+	f.t.Fatalf("no run %s", id)
+	return broker.RunView{}
+}
+
+func (f *fixture) send(run, kind, text string) {
+	f.t.Helper()
+	if _, err := f.b.SendMessage("alice", "", run, kind, text); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// startTurn submits a prompt and returns the run phei made for the turn.
+func (f *fixture) startTurn(prompt string) string {
+	f.t.Helper()
+	ctx := hookContext(f.event("UserPromptSubmit", map[string]any{"prompt": prompt}, 0))
+	_, runs := f.b.Inbox("alice")
+	for _, r := range runs {
+		if r.Status == broker.RunActive && strings.Contains(ctx, r.ID) {
+			return r.ID
+		}
+	}
+	f.t.Fatalf("no active run named in %q", ctx)
+	return ""
+}
+
+func hookContext(out map[string]any) string {
+	hso, _ := out["hookSpecificOutput"].(map[string]any)
+	s, _ := hso["additionalContext"].(string)
+	return s
+}
+
+func bash(cmd string) map[string]any {
+	return map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": cmd}}
+}
+
+// TestTurnIsARun: a prompt starts a run named after it, and Claude learns
+// the run's id; when Claude stops, the run ends with its last message.
+func TestTurnIsARun(t *testing.T) {
+	f := setup(t, settings.ModeMirror)
+	run := f.startTurn("<pasted_content id=\"1\">\nFix the checkout bug\nand more\n</pasted_content id=\"1\">")
+	if r := f.run(run); r.Title != "shop: Fix the checkout bug" || r.Agent != "claude-code" {
+		t.Fatalf("run: %+v", r)
+	}
+	if out := f.event("PreToolUse", bash("go test ./..."), 0); out != nil {
+		t.Fatalf("a quiet tool call got %v", out)
+	}
+	if out := f.event("Stop", map[string]any{"last_assistant_message": "Fixed: the cart total was rounded twice."}, 0); out != nil {
+		t.Fatalf("stop: %v", out)
+	}
+	if r := f.run(run); r.Status != broker.RunSuccess || !strings.Contains(r.Message+r.Summary, "rounded twice") {
+		t.Fatalf("ended run: %+v", r)
+	}
+
+	// A turn that never reached Stop was interrupted.
+	first := f.startTurn("one")
+	second := f.startTurn("two")
+	if f.run(first).Status != broker.RunCancelled || f.run(second).Status != broker.RunActive {
+		t.Fatalf("runs: %+v %+v", f.run(first), f.run(second))
+	}
+	// The session ends: so does its active run.
+	f.event("SessionEnd", nil, 0)
+	if f.run(second).Status != broker.RunAbandoned {
+		t.Fatalf("after the session: %+v", f.run(second))
+	}
+}
+
+// TestMessagesReachClaude: prompts arrive as context with the next tool
+// call, once; a status request is answered for Claude; a stop turns every
+// further tool call away and ends the run as cancelled.
+func TestMessagesReachClaude(t *testing.T) {
+	f := setup(t, settings.ModeLocal)
+	run := f.startTurn("Refactor the cart")
+
+	f.send(run, broker.MsgPrompt, "also update the docs")
+	got := hookContext(f.event("PreToolUse", bash("make"), 0))
+	if !strings.Contains(got, "> also update the docs") || !strings.Contains(got, "through phei") {
+		t.Fatalf("context: %q", got)
+	}
+	if out := f.event("PreToolUse", bash("make"), 0); out != nil {
+		t.Fatalf("delivered twice: %v", out)
+	}
+
+	f.send(run, broker.MsgStatus, "")
+	f.event("PreToolUse", map[string]any{"tool_name": "Edit", "tool_input": map[string]any{"file_path": "cart.go"}}, 0)
+	if r := f.run(run); !strings.Contains(r.Message, "3 tool calls") || !strings.Contains(r.Message, "edit cart.go") {
+		t.Fatalf("status: %q", r.Message)
+	}
+
+	f.send(run, broker.MsgStop, "")
+	for range 2 {
+		out := f.event("PreToolUse", bash("rm -rf build"), 0)
+		hso, _ := out["hookSpecificOutput"].(map[string]any)
+		if hso["permissionDecision"] != "deny" || !strings.Contains(hso["permissionDecisionReason"].(string), "asked you through phei to stop") {
+			t.Fatalf("after a stop: %v", out)
+		}
+	}
+	f.event("Stop", map[string]any{"last_assistant_message": "Stopped after the cart."}, 0)
+	if r := f.run(run); r.Status != broker.RunCancelled {
+		t.Fatalf("run: %+v", r)
+	}
+}
+
+// TestPermissionWhileAway: with question mode "phei", a permission prompt
+// becomes a question; the answer allows or denies, and no answer leaves it
+// to the terminal. Otherwise the human only learns Claude waits.
+func TestPermissionWhileAway(t *testing.T) {
+	f := setup(t, settings.ModePhei)
+	run := f.startTurn("Clean up")
+	ask := func(answer string) map[string]any {
+		done := make(chan map[string]any)
+		go func() { done <- f.event("PermissionRequest", bash("rm -rf node_modules"), 5*time.Second) }()
+		var q broker.QuestionView
+		deadline := time.Now().Add(5 * time.Second)
+		for q.ID == "" && time.Now().Before(deadline) {
+			qs, _ := f.b.Inbox("alice")
+			for _, x := range qs {
+				if x.Status == broker.StatusPending {
+					q = x
+				}
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if !strings.Contains(q.Prompt, "run `rm -rf node_modules` (in shop)") || q.Kind != driver.KindConfirm || !q.Sensitive {
+			t.Fatalf("question: %+v", q)
+		}
+		if _, err := f.b.Answer(context.Background(), q.ID, "alice", "matrix", json.RawMessage(answer)); err != nil {
+			t.Fatal(err)
+		}
+		return <-done
+	}
+	decision := func(out map[string]any) map[string]any {
+		hso, _ := out["hookSpecificOutput"].(map[string]any)
+		d, _ := hso["decision"].(map[string]any)
+		return d
+	}
+	if d := decision(ask("true")); d["behavior"] != "allow" {
+		t.Fatalf("yes: %v", d)
+	}
+	if d := decision(ask("false")); d["behavior"] != "deny" || !strings.Contains(d["message"].(string), "alice via matrix") {
+		t.Fatalf("no: %v", d)
+	}
+	// Nobody answers: the terminal asks, and the question is withdrawn.
+	if out := f.event("PermissionRequest", bash("ls"), 20*time.Millisecond); out != nil {
+		t.Fatalf("unanswered: %v", out)
+	}
+	qs, _ := f.b.Inbox("alice")
+	for _, q := range qs {
+		if q.Status == broker.StatusPending {
+			t.Fatalf("left open: %+v", q)
+		}
+	}
+	// Tools with their own dialog stay in the terminal.
+	if out := f.event("PermissionRequest", map[string]any{"tool_name": "AskUserQuestion"}, time.Second); out != nil {
+		t.Fatalf("AskUserQuestion: %v", out)
+	}
+
+	// At the terminal (mirror), phei only says Claude is waiting there.
+	_, _ = f.set.SetQuestionMode("alice", settings.ModeMirror)
+	if out := f.event("PermissionRequest", bash("git push"), time.Second); out != nil {
+		t.Fatalf("mirror: %v", out)
+	}
+	if r := f.run(run); !strings.Contains(r.Message, "Waiting for your permission at the terminal: run `git push`") {
+		t.Fatalf("progress: %q", r.Message)
+	}
+}
+
+// TestContinueFromThePhone: while away, a finished turn waits for the
+// human; their reply has Claude go on in the same run, a stop or no reply
+// ends it.
+func TestContinueFromThePhone(t *testing.T) {
+	f := setup(t, settings.ModePhei)
+	run := f.startTurn("Write the release notes")
+	stop := func(wait time.Duration) chan map[string]any {
+		done := make(chan map[string]any)
+		go func() {
+			done <- f.event("Stop", map[string]any{"last_assistant_message": "Draft is in NOTES.md."}, wait)
+		}()
+		eventually(t, "the waiting note", func() bool { return strings.Contains(f.run(run).Message, "waiting for you") })
+		return done
+	}
+
+	done := stop(5 * time.Second)
+	f.send(run, broker.MsgPrompt, "shorten it to five bullets")
+	got := hookContext(<-done)
+	if !strings.Contains(got, "> shorten it to five bullets") {
+		t.Fatalf("context: %q", got)
+	}
+	if r := f.run(run); r.Status != broker.RunActive || !strings.Contains(r.Message, "Going on with: shorten") {
+		t.Fatalf("run: %+v", r)
+	}
+
+	done = stop(5 * time.Second)
+	f.send(run, broker.MsgStop, "")
+	if out := <-done; out != nil {
+		t.Fatalf("stop: %v", out)
+	}
+	if r := f.run(run); r.Status != broker.RunSuccess {
+		t.Fatalf("after a stop: %+v", r)
+	}
+
+	// No reply in time: the turn ends as done.
+	run = f.startTurn("Again")
+	if out := f.event("Stop", map[string]any{"last_assistant_message": "ok"}, 30*time.Millisecond); out != nil {
+		t.Fatalf("timeout: %v", out)
+	}
+	if r := f.run(run); r.Status != broker.RunSuccess {
+		t.Fatalf("after the wait: %+v", r)
+	}
+
+	// Background work: the turn isn't over yet.
+	run = f.startTurn("Watch the build")
+	f.event("Stop", map[string]any{"background_tasks": []map[string]any{{"description": "go test ./..."}}}, time.Second)
+	if r := f.run(run); r.Status != broker.RunActive || !strings.Contains(r.Message, "background work: go test") {
+		t.Fatalf("background: %+v", r)
+	}
+}
+
+func TestBadInput(t *testing.T) {
+	f := setup(t, settings.ModeMirror)
+	for _, body := range []string{"nope", `{"hook_event_name":"Stop"}`} {
+		if _, err := f.h.Handle(context.Background(), "alice", []byte(body), 0); !errors.Is(err, broker.ErrInvalid) {
+			t.Fatalf("%s: %v", body, err)
+		}
+	}
+	if _, err := f.h.Handle(context.Background(), "mallory", []byte(`{"session_id":"x","hook_event_name":"SessionStart"}`), 0); err == nil {
+		t.Fatal("an unknown user opened a session")
+	}
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
