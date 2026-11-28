@@ -1,3 +1,5 @@
+<img src="docs/logo.svg" alt="" width="96" align="right">
+
 # phei
 
 **phei** lets AI agents keep their humans informed and ask them things, wherever
