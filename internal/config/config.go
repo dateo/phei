@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,8 @@ type Config struct {
 	// Listen is the address of the HTTP server: MCP (/mcp), the web inbox,
 	// its API and the inbound endpoints of the drivers.
 	Listen string `yaml:"listen"`
+	// publicDefault: PublicURL came from Listen, not from the file.
+	publicDefault bool
 	// PublicURL is how users and channel providers reach Listen; answer
 	// links and webhook URLs are built from it.
 	PublicURL string `yaml:"public_url"`
@@ -132,12 +135,55 @@ func Load(path string) (*Config, error) {
 	return &c, c.normalize()
 }
 
+// DefaultListen is where phei listens unless told otherwise: on every
+// interface, so agents in containers and on other machines reach it.
+const DefaultListen = ":7777"
+
+// SetListen changes the listen address, and the public URL with it unless
+// the config named one.
+func (c *Config) SetListen(addr string) {
+	c.Listen = addr
+	if c.publicDefault {
+		c.PublicURL = "http://" + publicAddr(addr)
+	}
+}
+
+// publicAddr is how others reach listen: on every interface (no host,
+// 0.0.0.0, ::), that is this machine's name.
+func publicAddr(listen string) string {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return listen
+	}
+	if host == "" || net.ParseIP(host).IsUnspecified() {
+		host, err = os.Hostname()
+		if err != nil || host == "" {
+			host = "localhost"
+		}
+	}
+	return net.JoinHostPort(host, port)
+}
+
+// LoopbackOnly says whether listen is reachable only from this machine.
+func LoopbackOnly(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func (c *Config) normalize() error {
 	if c.Listen == "" {
-		c.Listen = "127.0.0.1:7777"
+		c.Listen = DefaultListen
 	}
-	if c.PublicURL == "" {
-		c.PublicURL = "http://" + c.Listen
+	c.publicDefault = c.PublicURL == ""
+	if c.publicDefault {
+		c.PublicURL = "http://" + publicAddr(c.Listen)
 	}
 	c.PublicURL = strings.TrimSuffix(c.PublicURL, "/")
 	if c.Defaults.AskTimeout == 0 {

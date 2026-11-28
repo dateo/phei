@@ -236,7 +236,7 @@ func cleanToken(s string) string {
 }
 
 func serveCmd() *cobra.Command {
-	var cfgPath, user string
+	var cfgPath, user, listen string
 	var stdio bool
 	cmd := &cobra.Command{
 		Use:   "serve",
@@ -244,21 +244,25 @@ func serveCmd() *cobra.Command {
 		Long: "Without --stdio phei serves MCP on <listen>/mcp for any number of sessions; each agent connects with its user's\n" +
 			"bearer token. With --stdio it serves one session on stdin/stdout for --user, and the inbox on <listen> if free.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return serve(cmd.Context(), cfgPath, stdio, user)
+			return serve(cmd.Context(), cfgPath, stdio, user, listen)
 		},
 	}
 	cmd.Flags().StringVarP(&cfgPath, "config", "c", "phei.yaml", "config file")
+	cmd.Flags().StringVar(&listen, "listen", "", "the address to listen on, instead of the config's (e.g. :7777, 127.0.0.1:7777)")
 	cmd.Flags().BoolVar(&stdio, "stdio", false, "serve one MCP session on stdin/stdout")
 	cmd.Flags().StringVar(&user, "user", "", "the user of the stdio session (default: the only configured user)")
 	return cmd
 }
 
-func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
+func serve(ctx context.Context, cfgPath string, stdio bool, user, listen string) error {
 	// stdout is the MCP transport in stdio mode: log to stderr, always.
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return err
+	}
+	if listen != "" {
+		cfg.SetListen(listen)
 	}
 	if stdio && user == "" {
 		if len(cfg.Users) != 1 {
@@ -363,6 +367,10 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
 	errc := make(chan error, 1)
 	go func() {
 		log.Info("phei listening", "addr", cfg.Listen, "public_url", cfg.PublicURL, "version", Version)
+		if !config.LoopbackOnly(cfg.Listen) && strings.HasPrefix(cfg.PublicURL, "http://") {
+			log.Warn("phei is reachable from the network over plain HTTP: tokens and answers cross it unencrypted. " +
+				"Put a TLS proxy in front and set public_url to it, or listen on 127.0.0.1 only.")
+		}
 		errc <- srv.ListenAndServe()
 	}()
 	defer func() {

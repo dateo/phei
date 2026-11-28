@@ -291,6 +291,13 @@ in a git repository, it adds `.env`, the config (it holds the `secret`) and the
 state file to the `.gitignore` there.
 `phei.example.yaml` shows every option.
 
+phei listens on every interface (`listen: ":7777"`), so agents in containers and
+on other machines reach it; `public_url` defaults to this host's name.
+`listen: 127.0.0.1:7777` (or `phei serve --listen 127.0.0.1:7777`) keeps it to
+this machine. Over plain HTTP, tokens cross the network unencrypted, and phei
+warns about it: beyond a trusted network, put a TLS proxy in front and set
+`public_url` to it.
+
 Open `http://127.0.0.1:7777` and log in with the token, or run
 `PHEI_TOKEN=<token> ./phei tui`. Then point an agent at it, for example Claude
 Code:
