@@ -10,7 +10,8 @@ Claude's work, whatever the model decides to call:
 | before each tool call | hands Claude the messages you sent through phei. After **Stop**, it turns every further tool call away until Claude ends its turn |
 | you ask for the status | answers for Claude right away: how long it has worked, how many tool calls, what it is doing now |
 | Claude asks for permission | asks you through phei too (👍 / 👎 on your phone, or the inbox), unless your question mode is `local`. The first answer wins: at the terminal or through phei |
-| a tool has run | withdraws a permission question you answered at the terminal |
+| Claude asks you a question (`AskUserQuestion`) | asks it through phei too, under the same rule: one question with one answer as a choice, several questions or several answers as a form. Your answer reaches Claude as if you had picked it at the terminal |
+| a tool has run | withdraws a question you answered at the terminal |
 | Claude finishes | ends the run with Claude's last message. While you are **away**, it waits for your reply first: a prompt has Claude go on in the same run |
 | the session ends | ends what is still running |
 
@@ -107,6 +108,7 @@ with `PHEI_URL` and `PHEI_TOKEN` in the environment for the hooks.
   (`PreCompact`), and join a session started with `$PHEI_TEAM` to that team.
 - **Limits.** Claude Code continues a turn from a Stop hook at most eight times
   in a row without a tool call in between (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`).
-  `AskUserQuestion` and plan approval keep their own dialogs in the terminal.
+  Plan approval keeps its own dialog in the terminal. A free-text answer
+  ("Type something" in Claude's question dialog) is only possible there.
   A turn waiting on background work (a shell, a subagent) stays active until
   Claude stops again.
