@@ -125,7 +125,10 @@ authorization code flow with PKCE, and checks state and nonce.
 Each channel is a **driver**. The `inbox` and `log` drivers are built in.
 Everything else is a plugin: a `phei-driver-<name>` binary in `plugin_dir`, run
 as a [hashicorp/go-plugin](https://github.com/hashicorp/go-plugin) gRPC
-subprocess.
+subprocess. phei starts only the plugins that have a section under `drivers:`
+in the config, so a plugin directory (or the [Docker image](docs/docker.md)) can
+hold more than you use. An empty section, e.g. `signal: {}`, runs a plugin on
+its defaults.
 
 - **Hot reload.** The plugin directory is watched. When a binary is dropped in
   or replaced, it is started, configured and swapped in, and the old generation
@@ -221,7 +224,7 @@ func main() { sdk.Serve(myDriver{}) }
 ```
 
 Build it as `phei-driver-my` into `plugin_dir`. Its section under `drivers.my`
-in the config reaches `Configure` as JSON. `examples/phei-driver-echo` is a
+in the config reaches `Configure` as JSON; without one, phei does not start it. `examples/phei-driver-echo` is a
 complete, minimal example. The gRPC contract is
 `proto/phei/driver/v1/driver.proto`, so drivers can be written in other
 languages too.
@@ -302,6 +305,21 @@ or, for a single local agent, use stdio:
 ```sh
 claude mcp add phei -- /path/to/phei serve --stdio -c /path/to/phei.yaml
 ```
+
+### Docker
+
+The image holds phei and every channel plugin, Matrix with encryption included.
+Mount a config at `/etc/phei/phei.yaml` and a volume for state at
+`/var/lib/phei`:
+
+```sh
+docker run -d --name phei -p 7777:7777 \
+  -v ./phei.yaml:/etc/phei/phei.yaml:ro -v phei-data:/var/lib/phei \
+  --env-file secrets.env ghcr.io/<owner>/phei:latest
+```
+
+[docs/docker.md](docs/docker.md) has the config paths, a Compose file and how
+to build the image.
 
 ### How agents ask you
 
@@ -419,7 +437,15 @@ a new one.
 go test -race ./...
 eval "$(hack/matrix-synapse.sh)" && go test -race -tags goolm ./drivers/matrix/   # Matrix against a real Synapse
 go run ./hack/protogen   # regenerate pkg/driverpb after changing the proto (no protoc needed)
+docker build -t phei .   # the image; see docs/docker.md
 ```
+
+On GitHub, `.github/workflows/ci.yml` runs gofmt, `go vet` and the tests with
+the race detector (Matrix included, against a throwaway Synapse) on every push
+and pull request. When they pass, it builds the image for amd64 and arm64 and
+pushes it to `ghcr.io/<owner>/<repo>`: for `main` as tag `main`, and for
+version tags (`v1.2.3` becomes `1.2.3`, `1.2` and `latest`). Pull requests
+build the image without pushing.
 
 ## Status
 

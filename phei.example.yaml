@@ -7,7 +7,8 @@ public_url: http://127.0.0.1:7777
 # Signs answer links and inbox logins. Leave empty to get a random one per
 # start (links then die with the process).
 secret: change-me
-# phei-driver-<name> binaries; watched and hot-reloaded.
+# phei-driver-<name> binaries; watched and hot-reloaded. Only plugins with a
+# section under drivers: start (`name: {}` runs one on its defaults).
 # Relative paths are relative to this file.
 plugin_dir: ./plugins
 # Start only plugins signed with one of these minisign keys (a .pub file
