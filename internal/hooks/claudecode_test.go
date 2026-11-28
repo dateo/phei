@@ -15,6 +15,7 @@ import (
 	"gitlab.autonubil.net/czeumer/phei/internal/drivers"
 	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
 	"gitlab.autonubil.net/czeumer/phei/internal/settings"
+	"gitlab.autonubil.net/czeumer/phei/internal/teams"
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
 
@@ -309,5 +310,83 @@ func eventually(t *testing.T, what string, ok func() bool) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestHooksInATeam: a session started for a team joins it; a peer's
+// message reaches Claude as a peer's; the leader's stop holds; a usage
+// limit hands the session's task back to the team; a worker's headless
+// turn never waits for the human.
+func TestHooksInATeam(t *testing.T) {
+	f := setup(t, settings.ModePhei)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	tm, err := teams.New(f.b, nil, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.SetTeams(tm)
+	_, _ = f.b.OpenSession("lead", "alice", "codex")
+	if _, err := tm.Create("alice", "lead", "shop"); err != nil {
+		t.Fatal(err)
+	}
+
+	out := f.event("SessionStart", map[string]any{"phei": map[string]any{"team": "shop", "host": "box"}}, 0)
+	if !strings.Contains(hookContext(out), "team shop") || !strings.Contains(hookContext(out), "member") {
+		t.Fatalf("start: %v", out)
+	}
+	team, ok := tm.TeamOf("cc-s1")
+	if !ok || team.Leader() != "lead" {
+		t.Fatalf("team: %+v", team)
+	}
+	run := f.startTurn("Port the API")
+	if _, err := tm.Message("lead", "cc-s1", broker.MsgNote, "the schema moved to db/"); err != nil {
+		t.Fatal(err)
+	}
+	got := hookContext(f.event("PreToolUse", bash("ls"), 0))
+	if !strings.Contains(got, "Other agents of the human") || !strings.Contains(got, "From codex lead") || !strings.Contains(got, "the schema moved") ||
+		strings.Contains(got, "The human sent you") {
+		t.Fatalf("context: %q", got)
+	}
+	if in := tm.InfoOf("cc-s1"); in.Host != "box" || in.State != teams.StateWorking || in.Activity != "run `ls`" {
+		t.Fatalf("info: %+v", in)
+	}
+
+	task, _ := tm.Delegate("alice", "lead", "cc-s1", "Review", "branch db")
+	if _, err := tm.Take("cc-s1", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.event("StopFailure", map[string]any{"error": "rate_limit", "error_details": "429 Too Many Requests"}, 0)
+	if v := tm.Task(task.ID); v.Status != teams.TaskOpen {
+		t.Fatalf("task after the limit: %+v", v)
+	}
+	if r := f.run(run); r.Status != broker.RunFailure {
+		t.Fatalf("run after the limit: %+v", r)
+	}
+
+	f.startTurn("Again")
+	if _, err := tm.Message("lead", "cc-s1", broker.MsgStop, ""); err != nil {
+		t.Fatal(err)
+	}
+	out = f.event("PreToolUse", bash("make"), 0)
+	hso, _ := out["hookSpecificOutput"].(map[string]any)
+	if hso["permissionDecision"] != "deny" || !strings.Contains(hso["permissionDecisionReason"].(string), "Your team leader codex lead") {
+		t.Fatalf("leader's stop: %v", out)
+	}
+	f.event("Stop", nil, 0)
+
+	// A worker's agent: away mode, yet its turn ends without waiting.
+	in := map[string]any{"session_id": "s2", "hook_event_name": "UserPromptSubmit", "cwd": "/w", "prompt": "task", "phei": map[string]any{"task": task.ID, "worker": "lead"}}
+	body, _ := json.Marshal(in)
+	if _, err := f.h.Handle(context.Background(), "alice", body, 0); err != nil {
+		t.Fatal(err)
+	}
+	in["hook_event_name"], in["last_assistant_message"] = "Stop", "done"
+	body, _ = json.Marshal(in)
+	start := time.Now()
+	if out, err := f.h.Handle(context.Background(), "alice", body, time.Minute); err != nil || out != nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("worker stop: %v %v after %s", out, err, time.Since(start))
+	}
+	if v := tm.Task(task.ID); v.RunID == "" {
+		t.Fatalf("the task's run isn't linked: %+v", v)
 	}
 }

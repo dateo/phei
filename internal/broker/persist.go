@@ -200,6 +200,12 @@ func (b *Broker) resume(q *question, now time.Time) {
 		return
 	}
 	q.timers = append(q.timers, time.AfterFunc(left, func() { b.expire(q.ID) }))
+	if q.HeldBy != "" {
+		// The leader it waited with is gone with the restart: it goes out now.
+		b.mu.Unlock()
+		_, _ = b.Release(q.ID, "")
+		return
+	}
 	lifetime := q.Expires.Sub(q.Created)
 	view := q.QuestionView
 	sent := map[string]bool{}

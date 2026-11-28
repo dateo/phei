@@ -381,6 +381,26 @@ With the [Claude Code plugin](docs/claude-code.md), Claude doesn't have to call
 phei to hear from you: hooks hand it your messages before every tool call, turn
 tool calls away after a stop, and answer status requests for it.
 
+### Agent teams
+
+Your agents can work together through phei, across terminals, machines,
+containers and agent makes. The first agent of a team leads it; agents that join
+later are its subordinates.
+
+- **Peers:** each sees what the others work on and the pressure they are under
+  (usage limits hit, context compactions, host load), and can ask them for their
+  status.
+- **Tasks:** agents hand tasks to each other or to idle workers
+  (`phei team worker`, e.g. in containers). A task whose agent hits its usage
+  limit goes back to the team.
+- **Leader:** a subordinate's ordinary questions go to the leader first, which
+  answers or forwards them to you; sensitive questions and permission prompts
+  always come to you.
+- **Same repository:** a Claude Code session that starts where another agent of
+  yours works makes phei ask you whether it should join that agent's team.
+
+See [docs/agent-teams.md](docs/agent-teams.md); `phei team` shows your teams.
+
 ### Usage
 
 Agents report what they used: tokens (input, output, cache), cost, model, time,
@@ -475,6 +495,7 @@ Early. Working:
 - OIDC login for the web inbox, and tokens users make and revoke themselves
 - the plugin host with hot reload and minisign signature checks, and the echo example
 - the Claude Code plugin (MCP plus hooks), tested with Claude Code 2.1.332
+- agent teams: peers, tasks, workers (with a container example) and a leader, tested with Claude Code 2.1.332 as a worker
 - Teams and Outlook (`phei-driver-microsoft`), tested against a simulated Microsoft so far
 - Matrix (`phei-driver-matrix`), with optional end-to-end encryption, tested against a real Synapse
 - Rocket.Chat (`phei-driver-rocketchat`), tested against a simulated Rocket.Chat so far

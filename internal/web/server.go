@@ -31,6 +31,7 @@ import (
 	"gitlab.autonubil.net/czeumer/phei/internal/hooks"
 	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
 	"gitlab.autonubil.net/czeumer/phei/internal/settings"
+	"gitlab.autonubil.net/czeumer/phei/internal/teams"
 	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
 	"gitlab.autonubil.net/czeumer/phei/internal/usage"
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
@@ -50,6 +51,7 @@ type Server struct {
 	settings *settings.Manager // nil: everyone has the defaults
 	usage    *usage.Manager    // nil: no usage reports
 	ccHooks  *hooks.ClaudeCode // nil: no agent hooks
+	teams    *teams.Manager    // nil: no agent teams
 	log      *slog.Logger
 	secret   []byte
 	oidc     *oidcLogin // nil without oidc in the config
@@ -109,6 +111,7 @@ func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler
 	mux.HandleFunc("POST /api/usage", s.authed(s.reportUsage))
 	mux.HandleFunc("GET /api/usage", s.authed(s.usageSummary))
 	mux.HandleFunc("POST /api/hooks/claude-code", s.authed(s.claudeCodeHook))
+	s.teamRoutes(mux)
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.HandleFunc("GET /api/me", s.authed(s.me))

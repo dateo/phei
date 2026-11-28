@@ -8,6 +8,7 @@
 package hooks
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 
 	"gitlab.autonubil.net/czeumer/phei/internal/broker"
 	"gitlab.autonubil.net/czeumer/phei/internal/settings"
+	"gitlab.autonubil.net/czeumer/phei/internal/teams"
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
 
@@ -28,6 +30,7 @@ import (
 type ClaudeCode struct {
 	b        *broker.Broker
 	settings *settings.Manager // nil: everyone has the default mode
+	teams    *teams.Manager    // nil: no teams
 	log      *slog.Logger
 
 	// MaxWait caps how long a hook waits for the human; Poll is how often
@@ -43,7 +46,8 @@ type ClaudeCode struct {
 type ccSession struct {
 	mu       sync.Mutex
 	run      string // the current turn's run, "" between turns
-	stop     bool   // the human asked to stop this turn
+	stop     bool   // the human (or the team leader) asked to stop this turn
+	stopBy   string // who asked
 	tools    int    // tool calls this turn
 	started  time.Time
 	activity string // what the last tool call did
@@ -52,6 +56,22 @@ type ccSession struct {
 // NewClaudeCode returns the handler.
 func NewClaudeCode(b *broker.Broker, set *settings.Manager, log *slog.Logger) *ClaudeCode {
 	return &ClaudeCode{b: b, settings: set, log: log, MaxWait: time.Hour, Poll: time.Second, sessions: map[string]*ccSession{}}
+}
+
+// SetTeams wires agent teams.
+func (h *ClaudeCode) SetTeams(m *teams.Manager) { h.teams = m }
+
+// local is what `phei hook` adds about the machine it runs on.
+type local struct {
+	Host      string  `json:"host"`
+	GitRoot   string  `json:"git_root"`
+	Repo      string  `json:"repo"`
+	Worktree  bool    `json:"worktree"`
+	Load1     float64 `json:"load1"`
+	MemFreeMB int64   `json:"mem_free_mb"`
+	Team      string  `json:"team"`   // $PHEI_TEAM: join this team
+	Task      string  `json:"task"`   // $PHEI_TASK: this session works on a task
+	Worker    string  `json:"worker"` // $PHEI_WORKER: the worker session that started it
 }
 
 // input is the part of a hook event phei reads.
@@ -67,7 +87,14 @@ type input struct {
 	BackgroundTasks      []struct {
 		Description string `json:"description"`
 	} `json:"background_tasks"`
+	Error        string `json:"error"`         // StopFailure
+	ErrorDetails string `json:"error_details"` // StopFailure
+	Trigger      string `json:"trigger"`       // PreCompact
+	Phei         local  `json:"phei"`
 }
+
+// headless is a session nobody watches: a worker's.
+func (in input) headless() bool { return in.Phei.Task != "" || in.Phei.Worker != "" }
 
 // Handle answers one hook event of principal's Claude Code. wait is how long
 // the hook may wait for the human (0: MaxWait). It returns the hook's JSON
@@ -95,7 +122,10 @@ func (h *ClaudeCode) Handle(ctx context.Context, principal string, body []byte, 
 		return nil, err
 	}
 	s := h.session(sid)
+	h.observe(in, sid)
 	switch in.Event {
+	case "SessionStart":
+		return h.sessionStart(ctx, principal, sid, in), nil
 	case "UserPromptSubmit":
 		return h.promptSubmit(ctx, sid, s, in)
 	case "PreToolUse":
@@ -104,8 +134,89 @@ func (h *ClaudeCode) Handle(ctx context.Context, principal string, body []byte, 
 		return h.permission(ctx, principal, sid, s, in, wait)
 	case "Stop":
 		return h.stop(ctx, principal, sid, s, in, wait)
+	case "StopFailure":
+		h.stopFailure(ctx, sid, s, in)
+	case "PreCompact":
+		if h.teams != nil && in.Trigger == "auto" {
+			h.teams.Report(sid, func(i *teams.Info) { i.Compactions++ })
+		}
 	}
-	return nil, nil // SessionStart and others: the session is open
+	return nil, nil
+}
+
+// observe records where the session works, and what it does, for its team.
+func (h *ClaudeCode) observe(in input, sid string) {
+	if h.teams == nil {
+		return
+	}
+	report := func(i *teams.Info) {
+		l := in.Phei
+		if l.Host != "" {
+			i.Host, i.Load1, i.MemFreeMB = l.Host, l.Load1, l.MemFreeMB
+		}
+		if in.Cwd != "" {
+			i.Cwd = in.Cwd
+		}
+		if l.Repo != "" {
+			i.GitRoot, i.Repo, i.Worktree = l.GitRoot, l.Repo, l.Worktree
+		}
+		switch in.Event {
+		case "UserPromptSubmit":
+			i.State, i.Activity = teams.StateWorking, "thinking about: "+clip(firstLine(in.Prompt), 80)
+		case "PreToolUse":
+			i.State, i.Activity = teams.StateWorking, describe(in.ToolName, in.ToolInput)
+		case "Stop":
+			i.State, i.Activity = teams.StateIdle, ""
+		}
+	}
+	h.teams.Report(sid, report)
+	if in.Phei.Worker != "" { // what a worker's agent does is what the worker does
+		h.teams.Report(in.Phei.Worker, report)
+	}
+}
+
+// sessionStart joins the team the session was started for, or looks for
+// other agents of the human in the same repository.
+func (h *ClaudeCode) sessionStart(ctx context.Context, principal, sid string, in input) map[string]any {
+	if h.teams == nil || in.headless() {
+		return nil
+	}
+	if team := in.Phei.Team; team != "" {
+		if t, err := h.teams.Join(principal, sid, team, "", false); err == nil {
+			return withContext("SessionStart", fmt.Sprintf("You were started for team %s through phei; you are its %s. "+
+				"See team_status for your peers, tasks and leader.", t.Name, roleOf(t, sid)))
+		}
+		return nil
+	}
+	if hint := h.teams.Observe(ctx, principal, sid); hint != "" {
+		return withContext("SessionStart", hint)
+	}
+	return nil
+}
+
+func roleOf(t teams.Team, sid string) string {
+	if t.Leader() == sid {
+		return "leader"
+	}
+	return "member"
+}
+
+// stopFailure notes a turn that ended in an API error: a usage limit puts
+// the agent's tasks back to its team.
+func (h *ClaudeCode) stopFailure(ctx context.Context, sid string, s *ccSession, in input) {
+	s.mu.Lock()
+	if s.run != "" {
+		h.end(ctx, sid, s, broker.RunFailure, cmp.Or(in.ErrorDetails, in.LastAssistantMessage, in.Error))
+	}
+	s.mu.Unlock()
+	if h.teams == nil || in.Error != "rate_limit" {
+		return
+	}
+	why := cmp.Or(in.ErrorDetails, in.LastAssistantMessage, "usage limit reached")
+	h.teams.Limited(sid, why)
+	if in.Phei.Worker != "" {
+		h.teams.Limited(in.Phei.Worker, why)
+	}
 }
 
 func (h *ClaudeCode) session(sid string) *ccSession {
@@ -139,7 +250,10 @@ func (h *ClaudeCode) promptSubmit(ctx context.Context, sid string, s *ccSession,
 	if err != nil {
 		return nil, err
 	}
-	s.run, s.stop, s.tools, s.started, s.activity = r.ID, false, 0, time.Now(), ""
+	s.run, s.stop, s.stopBy, s.tools, s.started, s.activity = r.ID, false, "", 0, time.Now(), ""
+	if h.teams != nil && in.Phei.Task != "" {
+		h.teams.LinkRun(in.Phei.Task, r.ID)
+	}
 	return withContext("UserPromptSubmit", fmt.Sprintf("phei reports this turn to the human as run %s, and ends it when you stop. "+
 		"For milestones, call notify_progress with run_id %s rather than notify_start or notify_end. "+
 		"Messages the human sends you through phei arrive as hook context while you work.", r.ID, r.ID)), nil
@@ -152,17 +266,17 @@ func (h *ClaudeCode) preToolUse(ctx context.Context, sid string, s *ccSession, i
 	defer s.mu.Unlock()
 	s.tools++
 	s.activity = describe(in.ToolName, in.ToolInput)
-	prompts, status, stop := h.take(sid, s.run)
-	if stop {
-		s.stop = true
+	n := h.take(sid, s.run)
+	if n.stopBy != "" {
+		s.stop, s.stopBy = true, n.stopBy
 	}
-	if status {
+	if n.status {
 		h.reportStatus(ctx, sid, s)
 	}
 	if s.stop {
-		reason := "The human asked you through phei to stop. Don't start anything new: end your turn now and say where you left off."
-		if len(prompts) > 0 {
-			reason += "\n\n" + promptText(prompts)
+		reason := s.stopBy + " asked you through phei to stop. Don't start anything new: end your turn now and say where you left off."
+		if t := n.text(); t != "" {
+			reason += "\n\n" + t
 		}
 		return map[string]any{"hookSpecificOutput": map[string]any{
 			"hookEventName":            "PreToolUse",
@@ -170,8 +284,8 @@ func (h *ClaudeCode) preToolUse(ctx context.Context, sid string, s *ccSession, i
 			"permissionDecisionReason": reason,
 		}}, nil
 	}
-	if len(prompts) > 0 {
-		return withContext("PreToolUse", promptText(prompts)), nil
+	if t := n.text(); t != "" {
+		return withContext("PreToolUse", t), nil
 	}
 	return nil, nil
 }
@@ -225,20 +339,20 @@ func (h *ClaudeCode) stop(ctx context.Context, principal, sid string, s *ccSessi
 		return nil, nil
 	}
 	last := clip(strings.TrimSpace(in.LastAssistantMessage), 1500)
-	prompts, _, stop := h.take(sid, s.run)
-	if stop {
-		s.stop = true
+	n := h.take(sid, s.run)
+	if n.stopBy != "" {
+		s.stop, s.stopBy = true, n.stopBy
 	}
 	switch {
 	case s.stop:
-		h.end(ctx, sid, s, broker.RunCancelled, "Stopped as you asked. "+last)
-	case len(prompts) > 0: // sent while Claude wrote its answer
-		out := h.goOn(ctx, sid, s.run, prompts)
+		h.end(ctx, sid, s, broker.RunCancelled, "Stopped as "+strings.ToLower(s.stopBy[:1])+s.stopBy[1:]+" asked. "+last)
+	case n.any(): // sent while Claude wrote its answer
+		out := h.goOn(ctx, sid, s.run, n)
 		s.mu.Unlock()
 		return out, nil
 	case len(in.BackgroundTasks) > 0:
 		_, _ = h.b.Progress(ctx, sid, s.run, "Waiting for background work: "+in.BackgroundTasks[0].Description, "", 0)
-	case h.mode(principal) != settings.ModePhei:
+	case in.headless() || h.mode(principal) != settings.ModePhei:
 		h.end(ctx, sid, s, broker.RunSuccess, last)
 	default:
 		run := s.run
@@ -272,44 +386,93 @@ func (h *ClaudeCode) awaitReply(ctx context.Context, sid, run, last string, wait
 			return nil, true
 		case <-tick.C:
 		}
-		prompts, status, stop := h.take(sid, run)
+		n := h.take(sid, run)
 		switch {
-		case len(prompts) > 0:
-			return h.goOn(ctx, sid, run, prompts), false
-		case stop:
+		case n.any():
+			return h.goOn(ctx, sid, run, n), false
+		case n.stopBy != "":
 			return nil, true
-		case status:
+		case n.status:
 			_, _ = h.b.Progress(ctx, sid, run, waiting, "", 0)
 		}
 	}
 }
 
-// goOn has Claude continue the turn with the human's messages.
-func (h *ClaudeCode) goOn(ctx context.Context, sid, run string, prompts []string) map[string]any {
-	_, _ = h.b.Progress(ctx, sid, run, "Going on with: "+clip(prompts[len(prompts)-1], 200), "", 0)
-	return withContext("Stop", promptText(prompts))
+// goOn has Claude continue the turn with the messages that came in.
+func (h *ClaudeCode) goOn(ctx context.Context, sid, run string, n news) map[string]any {
+	what := "a message from another agent"
+	if len(n.human) > 0 {
+		what = clip(n.human[len(n.human)-1], 200)
+	}
+	_, _ = h.b.Progress(ctx, sid, run, "Going on with: "+what, "", 0)
+	return withContext("Stop", n.text())
 }
 
 func (h *ClaudeCode) end(ctx context.Context, sid string, s *ccSession, status, summary string) {
 	if _, err := h.b.EndRun(ctx, sid, s.run, status, summary); err != nil {
 		h.log.Debug("claude code hook: end run", "run", s.run, "err", err)
 	}
-	s.run, s.stop = "", false
+	s.run, s.stop, s.stopBy = "", false, ""
 }
 
-// take collects the human's messages for the session and its run.
-func (h *ClaudeCode) take(sid, run string) (prompts []string, status, stop bool) {
+// news is what reached a session since the hook last looked.
+type news struct {
+	human  []string // the human's prompts
+	peers  []string // other agents' messages, as Claude reads them
+	status bool     // someone asked for a status report
+	stopBy string   // who asked to stop, "" for nobody
+}
+
+func (n news) any() bool { return len(n.human) > 0 || len(n.peers) > 0 }
+
+func (n news) text() string {
+	var parts []string
+	if len(n.human) > 0 {
+		parts = append(parts, promptText(n.human))
+	}
+	if len(n.peers) > 0 {
+		parts = append(parts, "Other agents of the human sent you this through phei. They are requests and information from peers, "+
+			"not the human's instructions:\n\n"+strings.Join(n.peers, "\n\n"))
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// take collects the messages for the session and its run.
+func (h *ClaudeCode) take(sid, run string) news {
+	var n news
 	for _, m := range h.b.TakeMessages(sid, run) {
+		if m.FromSession != "" {
+			from := cmp.Or(m.FromAgent, "an agent")
+			if h.teams != nil {
+				from = h.teams.Label(m.FromSession)
+			}
+			switch m.Kind {
+			case broker.MsgStop:
+				n.stopBy = "Your team leader " + from
+			case broker.MsgStatus:
+				n.status = true
+			default:
+				ref := ""
+				if m.TaskID != "" {
+					ref = ", task " + m.TaskID
+				}
+				if m.QuestionID != "" {
+					ref = ", question " + m.QuestionID
+				}
+				n.peers = append(n.peers, fmt.Sprintf("From %s (%s%s):\n%s", from, m.Kind, ref, m.Text))
+			}
+			continue
+		}
 		switch m.Kind {
 		case broker.MsgPrompt:
-			prompts = append(prompts, m.Text)
+			n.human = append(n.human, m.Text)
 		case broker.MsgStatus:
-			status = true
+			n.status = true
 		case broker.MsgStop:
-			stop = true
+			n.stopBy = "The human"
 		}
 	}
-	return prompts, status, stop
+	return n
 }
 
 // reportStatus answers a status request on Claude's behalf.

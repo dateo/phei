@@ -54,12 +54,41 @@ func hookCmd() *cobra.Command {
 	return cmd
 }
 
+// withLocal adds what phei can only learn on this machine: where the agent
+// works (the repository, for its team), the host's load, and the team,
+// task or worker it was started for. Unreadable input passes as it is.
+func withLocal(body []byte) []byte {
+	var ev map[string]any
+	if json.Unmarshal(body, &ev) != nil {
+		return body
+	}
+	l := map[string]any{"team": os.Getenv("PHEI_TEAM"), "task": os.Getenv("PHEI_TASK"), "worker": os.Getenv("PHEI_WORKER")}
+	l["host"], _ = os.Hostname()
+	l["load1"], l["mem_free_mb"] = hostLoad()
+	switch ev["hook_event_name"] {
+	case "SessionStart", "UserPromptSubmit":
+		// Only where the session may have moved; git costs a few ms.
+		if cwd, _ := ev["cwd"].(string); cwd != "" {
+			for k, v := range gitInfo(cwd) {
+				l[k] = v
+			}
+		}
+	}
+	ev["phei"] = l
+	out, err := json.Marshal(ev)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
 // runHook forwards one event and returns what Claude Code should read.
 func runHook(ctx context.Context, f *clientFlags, cmd *cobra.Command, stdin io.Reader, wait time.Duration) ([]byte, error) {
 	body, err := io.ReadAll(io.LimitReader(stdin, 1<<20))
 	if err != nil {
 		return nil, err
 	}
+	body = withLocal(body)
 	base, token := os.Getenv(envPluginURL), cleanToken(os.Getenv(envPluginToken))
 	if base == "" || token == "" {
 		u, t, err := f.resolve(cmd)

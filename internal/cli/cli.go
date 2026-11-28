@@ -30,6 +30,7 @@ import (
 	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
 	"gitlab.autonubil.net/czeumer/phei/internal/settings"
 	"gitlab.autonubil.net/czeumer/phei/internal/store"
+	"gitlab.autonubil.net/czeumer/phei/internal/teams"
 	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
 	"gitlab.autonubil.net/czeumer/phei/internal/tui"
 	"gitlab.autonubil.net/czeumer/phei/internal/usage"
@@ -45,7 +46,7 @@ var Version = "dev"
 // Main runs the phei command with os.Args and exits on failure.
 func Main() {
 	root := &cobra.Command{Use: "phei", Short: "Lets agents report progress to and ask questions of their humans", SilenceUsage: true}
-	root.AddCommand(serveCmd(), tuiCmd(), settingsCmd(), usageCmd(), hookCmd(), tokenCmd(), versionCmd())
+	root.AddCommand(serveCmd(), tuiCmd(), settingsCmd(), usageCmd(), hookCmd(), teamCmd(), tokenCmd(), versionCmd())
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}
@@ -312,7 +313,19 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
 	httpSrv.SetUsage(use)
 	b = broker.New(cfg, host, httpSrv.Link, log)
 	httpSrv.SetBroker(b)
-	httpSrv.SetHooks(hooks.NewClaudeCode(b, set, log))
+	var teamStore teams.Store
+	if st != nil {
+		teamStore = st
+	}
+	tm, err := teams.New(b, teamStore, log)
+	if err != nil {
+		return err
+	}
+	b.OnSessionClose(tm.SessionClosed)
+	httpSrv.SetTeams(tm)
+	cc := hooks.NewClaudeCode(b, set, log)
+	cc.SetTeams(tm)
+	httpSrv.SetHooks(cc)
 
 	for _, d := range []driver.Driver{drivers.Inbox{}, drivers.Log{Logger: log.With("driver", "log")}} {
 		if err := host.Register(ctx, d); err != nil {
@@ -333,6 +346,7 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user string) error {
 	// Each user's sessions get the instructions of their question mode.
 	mcpSrv := mcpserver.New(b, Version, user, func(u string) string { return set.Get(u).QuestionMode })
 	mcpSrv.SetUsage(use)
+	mcpSrv.SetTeams(tm)
 	if st != nil {
 		// Agents keep their MCP sessions across phei restarts.
 		mcpSrv.OnReviveError(func(err error) { log.Warn("mcp session not revived", "err", err) })

@@ -1,0 +1,1029 @@
+// Package teams lets one user's agents work together through phei: see
+// each other's work and pressure (usage limits, full context, a busy host),
+// hand tasks to peers or to idle workers, and follow a leader. The first
+// agent of a team leads it; agents that join later are its subordinates. A
+// subordinate's question goes to the leader first, who answers it or
+// forwards it to the human; questions marked sensitive, and permission
+// prompts, always go to the human. Teams are per user: agents of different
+// users never see each other.
+package teams
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"gitlab.autonubil.net/czeumer/phei/internal/broker"
+	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+)
+
+// Roles in a team.
+const (
+	RoleLeader = "leader"
+	RoleMember = "member"
+)
+
+// Task states.
+const (
+	TaskOpen      = "open"
+	TaskAssigned  = "assigned"
+	TaskDone      = "done"
+	TaskFailed    = "failed"
+	TaskCancelled = "cancelled"
+)
+
+// Agent states, as phei last saw them.
+const (
+	StateWorking = "working"
+	StateIdle    = "idle"
+	StateLimited = "limited" // hit a usage limit
+	StateOffline = "offline"
+)
+
+// Errors, wrapping broker's for the callers' error mapping.
+var (
+	ErrInvalid   = broker.ErrInvalid
+	ErrNotFound  = broker.ErrNotFound
+	ErrForbidden = broker.ErrForbidden
+)
+
+// Member is an agent session in a team.
+type Member struct {
+	SessionID string    `json:"sessionId"`
+	Agent     string    `json:"agent"`
+	Role      string    `json:"role"`
+	Worker    bool      `json:"worker,omitempty"` // a headless `phei worker`; never leads
+	Joined    time.Time `json:"joined"`
+}
+
+// Team is a group of one user's agents.
+type Team struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Principal string    `json:"principal"`
+	Repo      string    `json:"repo,omitempty"`
+	Members   []Member  `json:"members"`
+	Created   time.Time `json:"created"`
+}
+
+// Leader is the team's leading session, or "".
+func (t Team) Leader() string {
+	for _, m := range t.Members {
+		if m.Role == RoleLeader {
+			return m.SessionID
+		}
+	}
+	return ""
+}
+
+// clone is a copy that shares nothing with t.
+func (t *Team) clone() Team {
+	c := *t
+	c.Members = slices.Clone(t.Members)
+	return c
+}
+
+func (t *Team) member(sid string) *Member {
+	for i := range t.Members {
+		if t.Members[i].SessionID == sid {
+			return &t.Members[i]
+		}
+	}
+	return nil
+}
+
+// Task is work one agent hands another.
+type Task struct {
+	ID           string    `json:"id"`
+	TeamID       string    `json:"teamId"`
+	Principal    string    `json:"principal"`
+	From         string    `json:"from"` // the delegating session
+	FromAgent    string    `json:"fromAgent,omitempty"`
+	To           string    `json:"to,omitempty"` // a session, or "" for whoever is free
+	Title        string    `json:"title"`
+	Instructions string    `json:"instructions"`
+	Status       string    `json:"status"`
+	Assignee     string    `json:"assignee,omitempty"`
+	RunID        string    `json:"runId,omitempty"`
+	Result       string    `json:"result,omitempty"`
+	Attempts     int       `json:"attempts,omitempty"`
+	Note         string    `json:"note,omitempty"` // why it was offered again
+	Created      time.Time `json:"created"`
+	Updated      time.Time `json:"updated"`
+}
+
+// Info is what phei knows about an agent session beyond the broker: where
+// it runs and the pressure it is under. Hooks and workers report it.
+type Info struct {
+	Host        string    `json:"host,omitempty"`
+	Cwd         string    `json:"cwd,omitempty"`
+	GitRoot     string    `json:"gitRoot,omitempty"`
+	Repo        string    `json:"repo,omitempty"` // the remote, or the root without one
+	Worktree    bool      `json:"worktree,omitempty"`
+	State       string    `json:"state,omitempty"`
+	Activity    string    `json:"activity,omitempty"`
+	LimitedAt   time.Time `json:"limitedAt,omitzero"`
+	LimitError  string    `json:"limitError,omitempty"`
+	Compactions int       `json:"compactions,omitempty"`
+	Load1       float64   `json:"load1,omitempty"`
+	MemFreeMB   int64     `json:"memFreeMB,omitempty"`
+	Updated     time.Time `json:"updated,omitzero"`
+}
+
+// Store keeps teams and tasks across restarts.
+type Store interface {
+	PutTeam(Team) error
+	DeleteTeam(id string) error
+	LoadTeams() ([]Team, error)
+	PutTask(Task) error
+	DeleteTask(id string) error
+	LoadTasks() ([]Task, error)
+}
+
+// Manager holds every user's teams.
+type Manager struct {
+	b     *broker.Broker
+	store Store // nil: in memory only
+	log   *slog.Logger
+
+	// LeaderWait is how long a subordinate's question waits for the leader
+	// before it goes to the human; LeaderTTL how long a silent leader keeps
+	// the lead; LimitBackoff how long a worker that hit its usage limit gets
+	// no tasks.
+	LeaderWait   time.Duration
+	LeaderTTL    time.Duration
+	LimitBackoff time.Duration
+
+	mu        sync.Mutex
+	teams     map[string]*Team
+	bySession map[string]string // session → team
+	tasks     map[string]*Task
+	info      map[string]*Info
+	asked     map[string]bool // sessions phei asked the human to join a team
+	wake      chan struct{}   // closed and renewed when a task opens
+}
+
+// New returns a manager with the teams and tasks of store.
+func New(b *broker.Broker, store Store, log *slog.Logger) (*Manager, error) {
+	m := &Manager{
+		b: b, store: store, log: log,
+		LeaderWait: 5 * time.Minute, LeaderTTL: 15 * time.Minute, LimitBackoff: 15 * time.Minute,
+		teams: map[string]*Team{}, bySession: map[string]string{}, tasks: map[string]*Task{},
+		info: map[string]*Info{}, asked: map[string]bool{}, wake: make(chan struct{}),
+	}
+	if store == nil {
+		return m, nil
+	}
+	teams, err := store.LoadTeams()
+	if err != nil {
+		return nil, fmt.Errorf("load teams: %w", err)
+	}
+	for i := range teams {
+		t := &teams[i]
+		m.teams[t.ID] = t
+		for _, mem := range t.Members {
+			m.bySession[mem.SessionID] = t.ID
+		}
+	}
+	tasks, err := store.LoadTasks()
+	if err != nil {
+		return nil, fmt.Errorf("load tasks: %w", err)
+	}
+	for i := range tasks {
+		t := &tasks[i]
+		if t.Status != TaskOpen && t.Status != TaskAssigned && time.Since(t.Updated) > 7*24*time.Hour {
+			_ = store.DeleteTask(t.ID) // finished a week ago
+			continue
+		}
+		m.tasks[t.ID] = t
+	}
+	return m, nil
+}
+
+func newID(prefix string) string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return prefix + "_" + hex.EncodeToString(b[:])
+}
+
+func (m *Manager) saveTeam(t *Team) {
+	if m.store == nil {
+		return
+	}
+	var err error
+	if len(t.Members) == 0 {
+		err = m.store.DeleteTeam(t.ID)
+	} else {
+		err = m.store.PutTeam(*t)
+	}
+	if err != nil {
+		m.log.Error("team not saved", "team", t.ID, "err", err)
+	}
+}
+
+func (m *Manager) saveTask(t *Task) {
+	if m.store == nil {
+		return
+	}
+	if err := m.store.PutTask(*t); err != nil {
+		m.log.Error("task not saved", "task", t.ID, "err", err)
+	}
+}
+
+// session is the broker's view of sid, if it belongs to principal.
+func (m *Manager) session(principal, sid string) (broker.Session, bool) {
+	for _, s := range m.b.Sessions(principal) {
+		if s.ID == sid {
+			return s, true
+		}
+	}
+	return broker.Session{}, false
+}
+
+// alive says whether an agent session can still be reached.
+func (m *Manager) alive(s broker.Session) bool {
+	return !s.Closed && time.Since(s.LastSeen) < m.LeaderTTL
+}
+
+// Label names an agent session for people and other agents.
+func (m *Manager) Label(sid string) string {
+	m.mu.Lock()
+	in := m.info[sid]
+	m.mu.Unlock()
+	label := sid
+	for _, s := range m.b.Sessions("") {
+		if s.ID == sid {
+			label = cmp.Or(s.Agent, "agent") + " " + short(sid)
+			if strings.HasPrefix(s.Agent, "phei-worker ") {
+				label = s.Agent // a worker's name says it already
+			}
+		}
+	}
+	if in != nil && in.Host != "" {
+		label += " on " + in.Host
+	}
+	return label
+}
+
+func short(sid string) string {
+	if len(sid) > 11 {
+		return sid[:11]
+	}
+	return sid
+}
+
+// Report updates what phei knows about sid.
+func (m *Manager) Report(sid string, f func(*Info)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	in := m.info[sid]
+	if in == nil {
+		in = &Info{}
+		m.info[sid] = in
+	}
+	f(in)
+	in.Updated = time.Now()
+}
+
+// InfoOf is a copy of what phei knows about sid.
+func (m *Manager) InfoOf(sid string) Info {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if in := m.info[sid]; in != nil {
+		return *in
+	}
+	return Info{}
+}
+
+// Create makes a team led by sid.
+func (m *Manager) Create(principal, sid, name string) (Team, error) {
+	if _, ok := m.session(principal, sid); !ok {
+		return Team{}, fmt.Errorf("%w: session %q", ErrNotFound, sid)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if id, ok := m.bySession[sid]; ok {
+		return m.teams[id].clone(), fmt.Errorf("%w: already in team %s", ErrInvalid, id)
+	}
+	return m.create(principal, sid, name, false).clone(), nil
+}
+
+func (m *Manager) create(principal, sid, name string, worker bool) *Team {
+	in := m.info[sid]
+	repo := ""
+	if in != nil {
+		repo = in.Repo
+	}
+	if name == "" && repo != "" {
+		name = RepoName(repo)
+	}
+	t := &Team{ID: newID("t"), Name: cmp.Or(name, "team"), Principal: principal, Repo: repo, Created: time.Now()}
+	m.teams[t.ID] = t
+	m.add(t, sid, worker)
+	return t
+}
+
+// add puts sid into t: as leader if t has none and sid isn't a worker.
+func (m *Manager) add(t *Team, sid string, worker bool) {
+	role := RoleMember
+	if !worker && t.Leader() == "" {
+		role = RoleLeader
+	}
+	agent := ""
+	for _, s := range m.b.Sessions(t.Principal) {
+		if s.ID == sid {
+			agent = s.Agent
+		}
+	}
+	t.Members = append(t.Members, Member{SessionID: sid, Agent: agent, Role: role, Worker: worker, Joined: time.Now()})
+	m.bySession[sid] = t.ID
+	m.saveTeam(t)
+}
+
+// RepoName is a repository's short name: shop for git@host:org/shop.git,
+// https://host/org/shop or /src/shop.
+func RepoName(repo string) string {
+	repo = strings.TrimSuffix(strings.TrimRight(repo, "/"), ".git")
+	if i := strings.LastIndexAny(repo, "/:"); i >= 0 {
+		repo = repo[i+1:]
+	}
+	return repo
+}
+
+// Join adds sid to a team: the team named by team (its id or name), or the
+// team of the agent session with (made around it, led by it, if it has none).
+func (m *Manager) Join(principal, sid, team, with string, worker bool) (Team, error) {
+	if _, ok := m.session(principal, sid); !ok {
+		return Team{}, fmt.Errorf("%w: session %q", ErrNotFound, sid)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if id, ok := m.bySession[sid]; ok {
+		t := m.teams[id]
+		if team == t.ID || team == t.Name || (with != "" && m.bySession[with] == id) {
+			return t.clone(), nil // already there
+		}
+		return t.clone(), fmt.Errorf("%w: already in team %s (%s); leave it first", ErrInvalid, t.Name, t.ID)
+	}
+	var t *Team
+	switch {
+	case team != "":
+		for _, x := range m.teams {
+			if x.Principal == principal && (x.ID == team || x.Name == team) {
+				t = x
+			}
+		}
+		if t == nil {
+			if !worker {
+				return m.create(principal, sid, team, false).clone(), nil
+			}
+			t = &Team{ID: newID("t"), Name: team, Principal: principal, Created: time.Now()}
+			m.teams[t.ID] = t
+		}
+	case with != "":
+		if with == sid {
+			return Team{}, fmt.Errorf("%w: an agent can't join itself", ErrInvalid)
+		}
+		if _, ok := m.session(principal, with); !ok {
+			return Team{}, fmt.Errorf("%w: session %q", ErrNotFound, with)
+		}
+		if id, ok := m.bySession[with]; ok {
+			t = m.teams[id]
+		} else {
+			t = m.create(principal, with, "", false)
+		}
+	default:
+		return Team{}, fmt.Errorf("%w: name a team or an agent session to join", ErrInvalid)
+	}
+	m.add(t, sid, worker)
+	return t.clone(), nil
+}
+
+// Leave takes sid out of its team; if it led, the next member leads.
+func (m *Manager) Leave(sid string) {
+	m.mu.Lock()
+	id, ok := m.bySession[sid]
+	if !ok {
+		m.mu.Unlock()
+		return
+	}
+	t := m.teams[id]
+	led := t.Leader() == sid
+	t.Members = slices.DeleteFunc(t.Members, func(x Member) bool { return x.SessionID == sid })
+	delete(m.bySession, sid)
+	if len(t.Members) == 0 {
+		delete(m.teams, id)
+	}
+	m.saveTeam(t)
+	m.mu.Unlock()
+	if led {
+		m.elect(id)
+	}
+}
+
+// Lead makes sid its team's leader: the leader hands over to another
+// member with to, or a member takes over a leader that went silent.
+func (m *Manager) Lead(principal, sid, to string) (Team, error) {
+	m.mu.Lock()
+	id, ok := m.bySession[sid]
+	if !ok {
+		m.mu.Unlock()
+		return Team{}, fmt.Errorf("%w: not in a team", ErrInvalid)
+	}
+	t := m.teams[id]
+	leader := t.Leader()
+	m.mu.Unlock()
+	next := cmp.Or(to, sid)
+	switch {
+	case leader == sid && to == "":
+		return m.team(id), nil
+	case leader != sid && to != "" && to != sid:
+		return Team{}, fmt.Errorf("%w: only the leader hands the lead to another agent", ErrForbidden)
+	case leader != sid && leader != "":
+		if s, ok := m.session(principal, leader); ok && m.alive(s) {
+			return Team{}, fmt.Errorf("%w: the leader is active; it can hand over with team_membership lead", ErrForbidden)
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	nm := t.member(next)
+	if nm == nil || nm.Worker {
+		return t.clone(), fmt.Errorf("%w: %s is no member that can lead", ErrInvalid, next)
+	}
+	for i := range t.Members {
+		t.Members[i].Role = RoleMember
+	}
+	nm.Role = RoleLeader
+	m.saveTeam(t)
+	return t.clone(), nil
+}
+
+func (m *Manager) team(id string) Team {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t, ok := m.teams[id]; ok {
+		return t.clone()
+	}
+	return Team{}
+}
+
+// TeamOf is sid's team, if any.
+func (m *Manager) TeamOf(sid string) (Team, bool) {
+	m.mu.Lock()
+	id, ok := m.bySession[sid]
+	m.mu.Unlock()
+	if !ok {
+		return Team{}, false
+	}
+	m.ensureLeader(id)
+	return m.team(id), true
+}
+
+// ensureLeader hands the lead on when the leader's session is gone.
+func (m *Manager) ensureLeader(id string) {
+	t := m.team(id)
+	if t.ID == "" {
+		return
+	}
+	if l := t.Leader(); l != "" {
+		if s, ok := m.session(t.Principal, l); ok && m.alive(s) {
+			return
+		}
+	}
+	m.elect(id)
+}
+
+// elect makes the longest-standing live member that isn't a worker lead.
+func (m *Manager) elect(id string) {
+	t := m.team(id)
+	if t.ID == "" {
+		return
+	}
+	next := ""
+	for _, mem := range t.Members { // in join order
+		if mem.Worker {
+			continue
+		}
+		if s, ok := m.session(t.Principal, mem.SessionID); ok && m.alive(s) {
+			next = mem.SessionID
+			break
+		}
+	}
+	old := t.Leader()
+	if next == old {
+		return
+	}
+	m.mu.Lock()
+	tt := m.teams[id]
+	for i := range tt.Members {
+		tt.Members[i].Role = RoleMember
+		if tt.Members[i].SessionID == next {
+			tt.Members[i].Role = RoleLeader
+		}
+	}
+	m.saveTeam(tt)
+	m.mu.Unlock()
+	if next != "" {
+		m.log.Info("team leader changed", "team", id, "from", old, "to", next)
+		_, _ = m.b.SendAgentMessage(next, next, broker.AgentMessage{Kind: broker.MsgNote,
+			Text: fmt.Sprintf("You now lead team %s: the previous leader is gone. Subordinates' questions come to you first.", t.Name)})
+	}
+}
+
+// Teams lists principal's teams.
+func (m *Manager) Teams(principal string) []Team {
+	m.mu.Lock()
+	var ids []string
+	for id, t := range m.teams {
+		if t.Principal == principal {
+			ids = append(ids, id)
+		}
+	}
+	m.mu.Unlock()
+	var out []Team
+	for _, id := range ids {
+		m.ensureLeader(id)
+		out = append(out, m.team(id))
+	}
+	slices.SortFunc(out, func(a, b Team) int { return a.Created.Compare(b.Created) })
+	return out
+}
+
+// RouteAsk decides where sid's question goes: a subordinate's ordinary
+// question waits with the leader; sensitive ones, the leader's own, and
+// those addressed to the human go straight out.
+func (m *Manager) RouteAsk(sid string, req *broker.AskRequest, toHuman bool) {
+	if toHuman || req.Sensitive {
+		return
+	}
+	t, ok := m.TeamOf(sid)
+	if !ok {
+		return
+	}
+	if l := t.Leader(); l != "" && l != sid {
+		req.HoldFor = l
+	}
+}
+
+// Held tells the leader about a question waiting with it, and sends it
+// on to the human if the leader does nothing in time.
+func (m *Manager) Held(q broker.QuestionView) {
+	if q.HeldBy == "" {
+		return
+	}
+	var opts []string
+	for i, o := range q.Options {
+		opts = append(opts, fmt.Sprintf("%d. %s (id %s)", i+1, o.Label, cmp.Or(o.ID, o.Label)))
+	}
+	text := fmt.Sprintf("%s asks (%s question %s):\n%s", m.Label(q.SessionID), q.Kind, q.ID, q.Prompt)
+	if len(opts) > 0 {
+		text += "\nOptions: " + strings.Join(opts, "; ")
+	}
+	text += fmt.Sprintf("\nAnswer it with team_question (action answer) if you know the answer for sure, or forward it to the human "+
+		"(action forward, with a note if that helps). After %s it goes to the human by itself.", m.LeaderWait)
+	if _, err := m.b.SendAgentMessage(q.SessionID, q.HeldBy, broker.AgentMessage{Kind: broker.MsgQuestion, Text: text, QuestionID: q.ID}); err != nil {
+		_, _ = m.b.Release(q.ID, "")
+		return
+	}
+	time.AfterFunc(m.LeaderWait, func() { _, _ = m.b.Release(q.ID, "") })
+}
+
+// AnswerQuestion answers a subordinate's question as its leader.
+func (m *Manager) AnswerQuestion(ctx context.Context, principal, sid, qid string, value json.RawMessage) (broker.QuestionView, error) {
+	q, err := m.leaderOf(principal, sid, qid)
+	if err != nil {
+		return q, err
+	}
+	return m.b.AnswerAsAgent(ctx, qid, sid, m.Label(sid)+" (team leader)", value)
+}
+
+// ForwardQuestion sends a subordinate's question on to the human.
+func (m *Manager) ForwardQuestion(principal, sid, qid, note string) (broker.QuestionView, error) {
+	if _, err := m.leaderOf(principal, sid, qid); err != nil {
+		return broker.QuestionView{}, err
+	}
+	return m.b.Release(qid, note)
+}
+
+func (m *Manager) leaderOf(principal, sid, qid string) (broker.QuestionView, error) {
+	q, err := m.b.Question(principal, qid)
+	if err != nil {
+		return q, err
+	}
+	if q.Status != broker.StatusPending {
+		return q, fmt.Errorf("%w: question %s is %s", broker.ErrSettled, qid, q.Status)
+	}
+	t, ok := m.TeamOf(q.SessionID)
+	if !ok || t.Leader() != sid {
+		return q, fmt.Errorf("%w: only the asking agent's team leader can do that", ErrForbidden)
+	}
+	return q, nil
+}
+
+// Message sends a peer a message; stop only from the leader.
+func (m *Manager) Message(sid, to, kind, text string) (broker.Message, error) {
+	t, ok := m.TeamOf(sid)
+	if !ok || t.member(to) == nil {
+		return broker.Message{}, fmt.Errorf("%w: %s is not in your team", ErrNotFound, to)
+	}
+	switch kind {
+	case broker.MsgStop:
+		if t.Leader() != sid {
+			return broker.Message{}, fmt.Errorf("%w: only the team leader can stop an agent", ErrForbidden)
+		}
+	case broker.MsgNote, broker.MsgPrompt, broker.MsgStatus:
+	default:
+		return broker.Message{}, fmt.Errorf("%w: kind is note, prompt, status or stop", ErrInvalid)
+	}
+	return m.b.SendAgentMessage(sid, to, broker.AgentMessage{Kind: kind, Text: text})
+}
+
+// Delegate hands a task to a team member (to) or to whoever is free.
+func (m *Manager) Delegate(principal, sid, to, title, instructions string) (Task, error) {
+	title, instructions = strings.TrimSpace(title), strings.TrimSpace(instructions)
+	if title == "" || instructions == "" {
+		return Task{}, fmt.Errorf("%w: a task needs a title and instructions", ErrInvalid)
+	}
+	t, ok := m.TeamOf(sid)
+	if !ok {
+		return Task{}, fmt.Errorf("%w: join or start a team first (team_membership)", ErrInvalid)
+	}
+	if to != "" && t.member(to) == nil {
+		return Task{}, fmt.Errorf("%w: %s is not in your team", ErrNotFound, to)
+	}
+	s, _ := m.session(principal, sid)
+	now := time.Now()
+	task := &Task{ID: newID("k"), TeamID: t.ID, Principal: principal, From: sid, FromAgent: s.Agent, To: to,
+		Title: title, Instructions: instructions, Status: TaskOpen, Created: now, Updated: now}
+	m.mu.Lock()
+	m.tasks[task.ID] = task
+	m.saveTask(task)
+	m.signal()
+	m.mu.Unlock()
+	if to != "" && !t.member(to).Worker {
+		_, _ = m.b.SendAgentMessage(sid, to, broker.AgentMessage{Kind: broker.MsgTask, TaskID: task.ID, Text: taskText(*task, m.Label(sid))})
+	}
+	return *task, nil
+}
+
+func taskText(t Task, from string) string {
+	s := fmt.Sprintf("Task %s from %s: %s\n\n%s\n\nTake it with team_task (action take), and report with action done or failed and a result.",
+		t.ID, from, t.Title, t.Instructions)
+	if t.Note != "" {
+		s += "\n\nNote: " + t.Note
+	}
+	return s
+}
+
+// signal wakes workers waiting for a task. Call with m.mu held.
+func (m *Manager) signal() {
+	close(m.wake)
+	m.wake = make(chan struct{})
+}
+
+// Take assigns sid a task: the one named, or the oldest open one for it or
+// for anyone in its team.
+func (m *Manager) Take(sid, id string) (Task, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	task := m.next(sid, id)
+	if task == nil {
+		if id != "" {
+			return Task{}, fmt.Errorf("%w: no open task %s for you", ErrNotFound, id)
+		}
+		return Task{}, fmt.Errorf("%w: no open task", ErrNotFound)
+	}
+	task.Status, task.Assignee, task.Attempts, task.Updated = TaskAssigned, sid, task.Attempts+1, time.Now()
+	m.saveTask(task)
+	return *task, nil
+}
+
+func (m *Manager) next(sid, id string) *Task {
+	team := m.bySession[sid]
+	var best *Task
+	for _, t := range m.tasks {
+		if t.Status != TaskOpen || t.TeamID != team || (t.To != "" && t.To != sid) || t.From == sid {
+			continue
+		}
+		if id != "" && t.ID != id {
+			continue
+		}
+		if best == nil || t.Created.Before(best.Created) {
+			best = t
+		}
+	}
+	return best
+}
+
+// LinkRun notes the run that works on a task.
+func (m *Manager) LinkRun(taskID, runID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t, ok := m.tasks[taskID]; ok && t.RunID != runID {
+		t.RunID = runID
+		m.saveTask(t)
+	}
+}
+
+// Complete reports a task's outcome and tells whoever delegated it. A
+// failure of an agent that hit its usage limit offers the task again.
+func (m *Manager) Complete(sid, id string, ok bool, result string) (Task, error) {
+	m.mu.Lock()
+	t, found := m.tasks[id]
+	if !found || t.Assignee != sid || t.Status != TaskAssigned {
+		m.mu.Unlock()
+		return Task{}, fmt.Errorf("%w: task %s isn't assigned to you", ErrNotFound, id)
+	}
+	in := m.info[sid]
+	limited := !ok && in != nil && in.State == StateLimited
+	m.mu.Unlock()
+	if limited {
+		m.Reoffer(sid, "the agent working on it hit its usage limit")
+		return m.Task(id), nil
+	}
+	m.mu.Lock()
+	t.Status, t.Result, t.Updated = TaskFailed, strings.TrimSpace(result), time.Now()
+	if ok {
+		t.Status = TaskDone
+	}
+	m.saveTask(t)
+	view := *t
+	m.mu.Unlock()
+	to := view.From
+	if s, ok := m.session(view.Principal, to); !ok || !m.alive(s) {
+		to = m.team(view.TeamID).Leader()
+	}
+	if to != "" {
+		_, _ = m.b.SendAgentMessage(sid, to, broker.AgentMessage{Kind: broker.MsgResult, TaskID: id,
+			Text: fmt.Sprintf("Task %s (%s) %s by %s:\n%s", id, view.Title, view.Status, m.Label(sid), view.Result)})
+	}
+	return view, nil
+}
+
+// Task is a copy of task id.
+func (m *Manager) Task(id string) Task {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t, ok := m.tasks[id]; ok {
+		return *t
+	}
+	return Task{}
+}
+
+// Tasks lists the tasks of team id, newest first.
+func (m *Manager) Tasks(id string) []Task {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Task
+	for _, t := range m.tasks {
+		if t.TeamID == id {
+			out = append(out, *t)
+		}
+	}
+	slices.SortFunc(out, func(a, b Task) int { return b.Created.Compare(a.Created) })
+	return out
+}
+
+// Limited records that sid hit a usage limit: its tasks go back to the
+// team, and the leader learns of it.
+func (m *Manager) Limited(sid, errText string) {
+	m.Report(sid, func(in *Info) {
+		in.State, in.LimitedAt, in.LimitError = StateLimited, time.Now(), errText
+	})
+	m.Reoffer(sid, "the agent working on it hit its usage limit")
+}
+
+// Reoffer opens sid's assigned tasks again for another agent.
+func (m *Manager) Reoffer(sid, why string) {
+	m.mu.Lock()
+	var moved []Task
+	for _, t := range m.tasks {
+		if t.Assignee == sid && t.Status == TaskAssigned {
+			t.Status, t.Assignee, t.Note, t.Updated = TaskOpen, "", why, time.Now()
+			if t.To == sid {
+				t.To = ""
+			}
+			m.saveTask(t)
+			moved = append(moved, *t)
+		}
+	}
+	if len(moved) > 0 {
+		m.signal()
+	}
+	team := m.bySession[sid]
+	m.mu.Unlock()
+	if team == "" {
+		return
+	}
+	leader := m.team(team).Leader()
+	if leader == "" || leader == sid {
+		return
+	}
+	text := fmt.Sprintf("%s is under pressure: %s.", m.Label(sid), why)
+	for _, t := range moved {
+		text += fmt.Sprintf("\nTask %s (%s) is open again for another agent.", t.ID, t.Title)
+	}
+	_, _ = m.b.SendAgentMessage(sid, leader, broker.AgentMessage{Kind: broker.MsgNote, Text: text})
+}
+
+// NextTask waits up to wait for a task a worker can take, and takes it.
+func (m *Manager) NextTask(ctx context.Context, sid string, wait time.Duration) (Task, bool) {
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	for {
+		m.mu.Lock()
+		in := m.info[sid]
+		backoff := in != nil && in.State == StateLimited && time.Since(in.LimitedAt) < m.LimitBackoff
+		var task *Task
+		if !backoff {
+			task = m.next(sid, "")
+		}
+		if task != nil {
+			task.Status, task.Assignee, task.Attempts, task.Updated = TaskAssigned, sid, task.Attempts+1, time.Now()
+			m.saveTask(task)
+			view := *task
+			m.mu.Unlock()
+			return view, true
+		}
+		wake := m.wake
+		m.mu.Unlock()
+		select {
+		case <-wake:
+		case <-deadline.C:
+			return Task{}, false
+		case <-ctx.Done():
+			return Task{}, false
+		case <-time.After(time.Minute): // a backoff may have run out
+		}
+	}
+}
+
+// Peer is a team member as other agents see it.
+type Peer struct {
+	Member
+	Label   string          `json:"label"`
+	Alive   bool            `json:"alive"`
+	Info    Info            `json:"info"`
+	Run     *broker.RunView `json:"run,omitempty"` // what it works on now
+	Tasks   []string        `json:"tasks,omitempty"`
+	Waiting int             `json:"waitingQuestions,omitempty"` // its questions held for the leader
+}
+
+// View is a team as one of its members sees it.
+type View struct {
+	Team  Team   `json:"team"`
+	You   string `json:"you"`
+	Role  string `json:"role"`
+	Peers []Peer `json:"peers"`
+	Tasks []Task `json:"tasks"`
+	// Questions are subordinates' questions waiting for the leader.
+	Questions []broker.QuestionView `json:"questions,omitempty"`
+}
+
+// Status is sid's team as sid sees it.
+func (m *Manager) Status(principal, sid string) (View, bool) {
+	t, ok := m.TeamOf(sid)
+	if !ok {
+		return View{}, false
+	}
+	return m.view(principal, t, sid), true
+}
+
+// ViewOf is team id for its user.
+func (m *Manager) ViewOf(principal, id string) (View, bool) {
+	t := m.team(id)
+	if t.ID == "" || t.Principal != principal {
+		return View{}, false
+	}
+	m.ensureLeader(id)
+	return m.view(principal, m.team(id), ""), true
+}
+
+func (m *Manager) view(principal string, t Team, sid string) View {
+	v := View{Team: t, You: sid, Tasks: m.Tasks(t.ID)}
+	sessions := map[string]broker.Session{}
+	for _, s := range m.b.Sessions(principal) {
+		sessions[s.ID] = s
+	}
+	questions, runs := m.b.Inbox(principal)
+	for _, mem := range t.Members {
+		if mem.SessionID == sid {
+			v.Role = mem.Role
+		}
+		p := Peer{Member: mem, Label: m.Label(mem.SessionID), Info: m.InfoOf(mem.SessionID)}
+		if s, ok := sessions[mem.SessionID]; ok {
+			p.Alive = m.alive(s)
+			if !p.Alive && p.Info.State != StateLimited {
+				p.Info.State = StateOffline
+			}
+		}
+		for i := range runs {
+			if runs[i].SessionID == mem.SessionID && runs[i].Status == broker.RunActive {
+				p.Run = &runs[i]
+			}
+		}
+		for _, task := range v.Tasks {
+			if task.Assignee == mem.SessionID && task.Status == TaskAssigned {
+				p.Tasks = append(p.Tasks, task.ID)
+			}
+		}
+		for _, q := range questions {
+			if q.SessionID == mem.SessionID && q.HeldBy != "" && q.Status == broker.StatusPending {
+				p.Waiting++
+				if t.Leader() == sid {
+					v.Questions = append(v.Questions, q)
+				}
+			}
+		}
+		v.Peers = append(v.Peers, p)
+	}
+	return v
+}
+
+// Observe looks at an agent session that reported where it works. Another
+// agent of the same user in the same repository has phei ask the human
+// whether the new one should join that agent's team; the hint it returns
+// is for the new agent.
+func (m *Manager) Observe(ctx context.Context, principal, sid string) (hint string) {
+	in := m.InfoOf(sid)
+	if in.Repo == "" {
+		return ""
+	}
+	m.mu.Lock()
+	_, inTeam := m.bySession[sid]
+	asked := m.asked[sid]
+	m.mu.Unlock()
+	var other broker.Session
+	var otherInfo Info
+	for _, s := range m.b.Sessions(principal) {
+		if s.ID == sid || !m.alive(s) {
+			continue
+		}
+		oi := m.InfoOf(s.ID)
+		if oi.Repo == in.Repo {
+			other, otherInfo = s, oi
+			break
+		}
+	}
+	if other.ID == "" {
+		return ""
+	}
+	if otherInfo.GitRoot != "" && otherInfo.GitRoot == in.GitRoot {
+		hint = fmt.Sprintf("Another agent of yours (%s) works in this same checkout, %s. To keep from editing the same files, "+
+			"work in a git worktree of your own (git worktree add ../<name> -b <branch>) and tell the human.", m.Label(other.ID), in.GitRoot)
+	}
+	if inTeam || asked {
+		return hint
+	}
+	m.mu.Lock()
+	m.asked[sid] = true
+	m.mu.Unlock()
+	what := ""
+	for _, r := range func() []broker.RunView { _, rs := m.b.Inbox(principal); return rs }() {
+		if r.SessionID == other.ID && r.Status == broker.RunActive {
+			what = fmt.Sprintf(", working on %q", r.Title)
+		}
+	}
+	q, err := m.b.Ask(ctx, sid, broker.AskRequest{
+		Prompt: fmt.Sprintf("%s started in %s, where %s already works%s. Join its team as a subordinate?",
+			m.Label(sid), RepoName(in.Repo), m.Label(other.ID), what),
+		Kind: driver.KindConfirm, Timeout: time.Hour,
+	})
+	if err != nil {
+		return hint
+	}
+	go func() {
+		got, err := m.b.Await(context.Background(), sid, q.ID, time.Hour)
+		if err != nil || got.Answer == nil || string(got.Answer.Value) != "true" {
+			return
+		}
+		if _, err := m.Join(principal, sid, "", other.ID, false); err != nil {
+			m.log.Info("team join after the human's yes", "session", sid, "err", err)
+			return
+		}
+		_, _ = m.b.SendAgentMessage(other.ID, sid, broker.AgentMessage{Kind: broker.MsgNote,
+			Text: fmt.Sprintf("The human put you in a team led by %s. Your ordinary questions go to the leader first; see team_status.", m.Label(other.ID))})
+	}()
+	return hint
+}
+
+// SessionClosed hands on what a session that ended held.
+func (m *Manager) SessionClosed(sid string) {
+	m.Reoffer(sid, "the agent working on it ended its session")
+	m.mu.Lock()
+	id, ok := m.bySession[sid]
+	m.mu.Unlock()
+	if ok {
+		if t := m.team(id); t.Leader() == sid {
+			m.elect(id)
+		}
+	}
+}
