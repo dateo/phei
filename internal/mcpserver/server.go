@@ -202,6 +202,9 @@ func sessionID(ss *mcp.ServerSession) string {
 	return "stdio"
 }
 
+// agentHeader names the agent behind an MCP connection, e.g. claude-2.
+const agentHeader = "X-Phei-Agent"
+
 // session opens or touches the broker session behind an MCP request.
 // principalOf is the user behind a request: the bearer token's over HTTP,
 // the configured one over stdio.
@@ -222,6 +225,13 @@ func (s *Server) session(req *mcp.CallToolRequest) (string, error) {
 		agent = p.ClientInfo.Name
 		if p.ClientInfo.Version != "" {
 			agent += " " + p.ClientInfo.Version
+		}
+	}
+	// The Claude Code plugin sends $PHEI_AGENT, so this session carries the
+	// same name as the hooks' one.
+	if req.Extra != nil {
+		if a := req.Extra.Header.Get(agentHeader); broker.AgentName.MatchString(a) {
+			agent = a
 		}
 	}
 	id := sessionID(req.Session)

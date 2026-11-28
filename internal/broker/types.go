@@ -3,6 +3,7 @@ package broker
 import (
 	"encoding/json"
 	"errors"
+	"regexp"
 	"time"
 
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
@@ -14,6 +15,10 @@ var (
 	ErrSettled   = errors.New("already settled")
 	ErrInvalid   = errors.New("invalid answer")
 )
+
+// AgentName is what an agent may call itself through $PHEI_AGENT (the hook's
+// "agent", the MCP header X-Phei-Agent): letters, digits, ".", "_", "-".
+var AgentName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 // Question states.
 const (

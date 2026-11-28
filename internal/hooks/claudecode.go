@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -96,13 +95,10 @@ type input struct {
 }
 
 // headless is a session nobody watches: a worker's.
-// agentName is what $PHEI_AGENT may hold; anything else names no agent.
-var agentName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-
 // agent is the session's agent name: $PHEI_AGENT as `phei hook` sends it,
 // so one user's Claude Codes can be told apart, else claude-code.
 func (in input) agent() string {
-	if agentName.MatchString(in.Phei.Agent) {
+	if broker.AgentName.MatchString(in.Phei.Agent) {
 		return in.Phei.Agent
 	}
 	return "claude-code"
