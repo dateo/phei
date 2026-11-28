@@ -33,7 +33,7 @@
 </head>
 <body>
 <main>
-  <header><nav><h1>phei</h1><a href="#" id="nav-inbox" hidden>Inbox</a><a href="#usage" id="nav-usage" hidden>Usage</a><a href="#settings" id="nav-tokens" hidden>Settings</a></nav><span class="meta" id="who"></span></header>
+  <header><nav><h1>phei</h1><a href="#" id="nav-inbox" hidden>Inbox</a><a href="#teams" id="nav-teams" hidden>Teams</a><a href="#usage" id="nav-usage" hidden>Usage</a><a href="#settings" id="nav-tokens" hidden>Settings</a></nav><span class="meta" id="who"></span></header>
   <div class="card err" id="offline" hidden>phei is not reachable right now; reconnecting…</div>
   <div id="app"></div>
 </main>
@@ -63,7 +63,7 @@ const retryLater = f => { setTimeout(f, retryWait); retryWait = Math.min(retryWa
 
 async function loginForm() {
   document.getElementById('who').textContent = '';
-  ['nav-inbox','nav-usage','nav-tokens'].forEach(id => document.getElementById(id).hidden = true);
+  ['nav-inbox','nav-teams','nav-usage','nav-tokens'].forEach(id => document.getElementById(id).hidden = true);
   const opts = await api('/api/auth').catch(() => ({}));
   const next = encodeURIComponent(location.pathname + location.hash);
   const tokenForm = `<label>Access token</label><input id="tok" type="password" autocomplete="current-password">
@@ -158,13 +158,63 @@ async function renderUsage(days = 30) {
   document.getElementById('days').onchange = e => renderUsage(Number(e.target.value));
 }
 
+const stateClass = { working: 's-active', limited: 's-failure', offline: 's-abandoned' };
+
+// The teams page: the user's agent teams, and who leads them.
+async function renderTeams() {
+  const list = await api('/api/teams').catch(e => ({ error: e.message }));
+  if (location.hash !== '#teams') return;
+  if (list.error) { app.innerHTML = `<div class="card err">${esc(list.error)}</div>`; return; }
+  app.innerHTML = '<h2>Teams</h2><div id="teams"></div>';
+  const box = document.getElementById('teams');
+  if (!list.length) box.innerHTML = '<div class="empty">No teams. Agents form them with team_membership; see docs/agent-teams.md.</div>';
+  list.forEach(v => box.append(teamCard(v)));
+}
+
+function teamCard(v) {
+  const t = v.team, el = document.createElement('div');
+  el.className = 'card';
+  const lead = (sid, pin) => api(`/api/teams/${encodeURIComponent(t.id)}/leader`, { method:'POST', body: JSON.stringify({ session_id: sid, pin }) })
+    .then(renderTeams).catch(e => el.querySelector('.err').textContent = e.message);
+  const pressure = i => [
+    i.limitedAt ? 'usage limit ' + ago(i.limitedAt) : '',
+    i.compactions ? i.compactions + ' compactions' : '',
+    i.load1 ? `load ${i.load1.toFixed(1)}${i.memFreeMB ? ', ' + num(i.memFreeMB) + ' MB free' : ''}` : '',
+  ].filter(Boolean).join(' · ');
+  const members = v.peers.map(p => {
+    const role = p.role === 'leader' ? `<strong>leader</strong>${t.pinned === p.sessionId ? ' (pinned by you)' : ''}` : p.worker ? 'worker' : 'member';
+    const state = p.info.state ? `<span class="${stateClass[p.info.state] || ''}">${esc(p.info.state)}</span>` : '';
+    const doing = p.run ? esc(p.run.title) : esc(p.info.activity || '');
+    let btn = '';
+    if (p.role === 'leader') btn = t.pinned === p.sessionId ? `<button data-pin="false" data-s="${esc(p.sessionId)}">Unpin</button>`
+                                                              : `<button data-pin="true" data-s="${esc(p.sessionId)}">Pin</button>`;
+    else if (!p.worker && p.alive) btn = `<button data-lead data-s="${esc(p.sessionId)}" data-l="${esc(p.label)}">Make leader</button>`;
+    return `<div class="between" style="border-top:1px solid var(--line);padding:8px 0">
+      <div><div>${role} · ${esc(p.label)}${state ? ' · ' + state : ''}</div>
+      <div class="meta">${[doing, pressure(p.info), p.waitingQuestions ? p.waitingQuestions + ' question(s) with the leader' : ''].filter(Boolean).join(' · ')}</div></div>${btn}</div>`;
+  }).join('');
+  const tasks = (v.tasks || []).slice(0, 8).map(k => `<div class="meta">task · <span class="s-${k.status === 'done' ? 'success' : k.status === 'failed' ? 'failure' : 'active'}">${esc(k.status)}</span> · ${esc(k.title)}</div>`).join('');
+  el.innerHTML = `<div><strong>${esc(t.name)}</strong> <span class="meta">${esc(t.repo || '')}</span></div>${members}${tasks ? '<div style="margin-top:8px">' + tasks + '</div>' : ''}<div class="err"></div>`;
+  el.querySelectorAll('[data-lead]').forEach(b => b.onclick = () =>
+    confirm(`Make ${b.dataset.l} lead ${t.name}? Agents can't move the lead away from your choice until you change it or its session ends.`) && lead(b.dataset.s, true));
+  el.querySelectorAll('[data-pin]').forEach(b => b.onclick = () => lead(b.dataset.s, b.dataset.pin === 'true'));
+  return el;
+}
+
+let teamsTimer;
+
 function route() {
   const tokens = location.hash === '#tokens' || location.hash === '#settings';
   const usage = location.hash === '#usage';
-  document.getElementById('nav-inbox').classList.toggle('on', !tokens && !usage);
+  const teams = location.hash === '#teams';
+  document.getElementById('nav-inbox').classList.toggle('on', !tokens && !usage && !teams);
+  document.getElementById('nav-teams').classList.toggle('on', teams);
   document.getElementById('nav-usage').classList.toggle('on', usage);
   document.getElementById('nav-tokens').classList.toggle('on', tokens);
-  return tokens ? renderTokens() : usage ? renderUsage() : renderInbox();
+  // Teams change without events of their own: look again now and then.
+  clearInterval(teamsTimer);
+  if (teams) teamsTimer = setInterval(() => renderTeams().catch(() => {}), 10000);
+  return tokens ? renderTokens() : usage ? renderUsage() : teams ? renderTeams() : renderInbox();
 }
 
 // Renders the answer controls of a question; submit(value) sends the answer.
@@ -176,7 +226,7 @@ function questionCard(q, submit) {
   else if (q.kind === 'choice') controls = `<div class="row">${q.options.map(o => `<button data-c="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div>`;
   else if (q.kind === 'form') controls = formFields(q.schema) + `<div class="row" style="margin-top:10px"><button class="primary" data-f>Send</button></div>`;
   else controls = `<textarea data-t></textarea><div class="row" style="margin-top:8px"><button class="primary" data-s>Send</button></div>`;
-  el.innerHTML = `<div class="meta">${esc(q.agent || 'agent')} · ${ago(q.created)}${q.default !== undefined ? ' · default: ' + esc(JSON.stringify(q.default)) : ''}</div>
+  el.innerHTML = `<div class="meta">${esc(q.agent || 'agent')} · ${ago(q.created)}${q.default !== undefined ? ' · default: ' + esc(JSON.stringify(q.default)) : ''}${q.heldBy ? ' · with its team leader first; you can answer it anyway' : ''}</div>
     <div class="prompt">${esc(q.prompt)}</div>${q.surface ? '<div class="meta">This question has a rich (A2UI) view; shown here in simple form.</div>' : ''}
     ${controls}<div class="err"></div>`;
   const fail = e => el.querySelector('.err').textContent = e.message;
@@ -251,7 +301,7 @@ function sessionCard(s, messages) {
 // Progress events only redraw the work list, so a half-typed answer survives.
 async function renderInbox(part = 'all') {
   const { questions, runs, sessions, messages } = await api('/api/inbox');
-  if (['#tokens', '#settings', '#usage'].includes(location.hash)) return;
+  if (['#tokens', '#settings', '#usage', '#teams'].includes(location.hash)) return;
   if (part === 'all') {
     app.innerHTML = '<h2>Questions</h2><div id="qs"></div><h2>Work</h2><div id="rs"></div><h2>Connected agents</h2><div id="ss"></div><div class="row" style="margin-top:24px"><button id="out">Log out</button></div>';
     document.getElementById('out').onclick = () => api('/api/logout', { method:'POST' }).then(loginForm);
@@ -319,7 +369,7 @@ async function start() {
   try {
     const me = await api('/api/me');
     document.getElementById('who').textContent = me.name || me.id;
-    ['nav-inbox','nav-usage','nav-tokens'].forEach(id => document.getElementById(id).hidden = false);
+    ['nav-inbox','nav-teams','nav-usage','nav-tokens'].forEach(id => document.getElementById(id).hidden = false);
     window.onhashchange = route;
     await route();
     retryWait = 1000;
