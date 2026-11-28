@@ -1,0 +1,165 @@
+package web
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"gitlab.autonubil.net/czeumer/phei/internal/teams"
+)
+
+// SetTeams wires agent teams and the worker API.
+func (s *Server) SetTeams(m *teams.Manager) { s.teams = m }
+
+func (s *Server) teamRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/teams", s.authed(s.listTeams))
+	mux.HandleFunc("POST /api/teams/workers", s.authed(s.registerWorker))
+	mux.HandleFunc("POST /api/teams/workers/{id}/next", s.authed(s.nextTask))
+	mux.HandleFunc("DELETE /api/teams/workers/{id}", s.authed(s.leaveWorker))
+	mux.HandleFunc("POST /api/teams/tasks/{id}/complete", s.authed(s.completeTask))
+}
+
+func (s *Server) noTeams(w http.ResponseWriter) bool {
+	if s.teams == nil {
+		writeErr(w, http.StatusNotImplemented, "teams are not available on this server")
+		return true
+	}
+	return false
+}
+
+// listTeams shows the user's teams: members with their pressure, tasks.
+func (s *Server) listTeams(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	out := []teams.View{}
+	for _, t := range s.teams.Teams(p) {
+		if v, ok := s.teams.ViewOf(p, t.ID); ok {
+			out = append(out, v)
+		}
+	}
+	writeJSON(w, out)
+}
+
+var workerName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// workerSession is a worker's session id: stable, so a restarted worker is
+// the same team member.
+func workerSession(principal, name string) string { return "w-" + principal + "-" + name }
+
+// registerWorker puts a headless worker into a team: {name, team}.
+func (s *Server) registerWorker(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	var in struct {
+		Name string `json:"name"`
+		Team string `json:"team"`
+		Host string `json:"host"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in); err != nil || !workerName.MatchString(in.Name) || strings.TrimSpace(in.Team) == "" {
+		writeErr(w, http.StatusBadRequest, "send {\"name\": letters, digits, . _ -; \"team\": a team's name or id}")
+		return
+	}
+	sid := workerSession(p, in.Name)
+	if _, err := s.b.OpenSession(sid, p, "phei-worker "+in.Name); err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	t, err := s.teams.Join(p, sid, in.Team, "", true)
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	s.teams.Report(sid, func(i *teams.Info) { i.Host, i.State = in.Host, teams.StateIdle })
+	writeJSON(w, map[string]any{"session_id": sid, "team": t})
+}
+
+// ownWorker checks the worker session is the user's, and touches it.
+func (s *Server) ownWorker(w http.ResponseWriter, p, sid string) bool {
+	if !strings.HasPrefix(sid, "w-"+p+"-") {
+		writeErr(w, http.StatusNotFound, "no such worker")
+		return false
+	}
+	if _, err := s.b.OpenSession(sid, p, ""); err != nil {
+		writeBrokerErr(w, err)
+		return false
+	}
+	return true
+}
+
+// nextTask waits up to ?wait (default 50s) for a task for the worker and
+// assigns it; 204 when none came. The body may carry the worker's load.
+func (s *Server) nextTask(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	sid := r.PathValue("id")
+	if !s.ownWorker(w, p, sid) {
+		return
+	}
+	var load struct {
+		Load1     float64 `json:"load1"`
+		MemFreeMB int64   `json:"mem_free_mb"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&load)
+	s.teams.Report(sid, func(i *teams.Info) {
+		i.Load1, i.MemFreeMB = load.Load1, load.MemFreeMB
+		if i.State != teams.StateLimited {
+			i.State, i.Activity = teams.StateIdle, ""
+		}
+	})
+	wait, err := time.ParseDuration(r.URL.Query().Get("wait"))
+	if err != nil || wait <= 0 || wait > 5*time.Minute {
+		wait = 50 * time.Second
+	}
+	task, ok := s.teams.NextTask(r.Context(), sid, wait)
+	if !ok {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	s.teams.Report(sid, func(i *teams.Info) { i.State, i.Activity = teams.StateWorking, "task "+task.ID+": "+task.Title })
+	writeJSON(w, task)
+}
+
+func (s *Server) leaveWorker(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	sid := r.PathValue("id")
+	if !s.ownWorker(w, p, sid) {
+		return
+	}
+	s.teams.Leave(sid)
+	s.b.CloseSession(sid)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// completeTask reports a task's outcome: {session_id, ok, result}.
+func (s *Server) completeTask(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	var in struct {
+		SessionID string `json:"session_id"`
+		OK        bool   `json:"ok"`
+		Result    string `json:"result"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "send {\"session_id\", \"ok\", \"result\"}")
+		return
+	}
+	if _, err := s.b.OpenSession(in.SessionID, p, ""); err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	t, err := s.teams.Complete(in.SessionID, r.PathValue("id"), in.OK, in.Result)
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	writeJSON(w, t)
+}

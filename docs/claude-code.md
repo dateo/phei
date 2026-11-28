@@ -84,6 +84,10 @@ with `PHEI_URL` and `PHEI_TOKEN` in the environment for the hooks.
   aren't secure get only the link to phei.
 - **Who may answer.** As for every question: only the person the session
   belongs to, from a channel address phei knows for them or logged in to phei.
+- **Teams.** In a team ([agent-teams.md](agent-teams.md)), the hooks also hand
+  Claude its peers' messages (marked as theirs, not yours), enforce the team
+  leader's stop, report usage limits (`StopFailure`) and context compactions
+  (`PreCompact`), and join a session started with `$PHEI_TEAM` to that team.
 - **Limits.** Claude Code continues a turn from a Stop hook at most eight times
   in a row without a tool call in between (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`).
   `AskUserQuestion` and plan approval keep their own dialogs in the terminal.

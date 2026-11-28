@@ -75,6 +75,10 @@ type AskRequest struct {
 	OnTimeout string // "default" or "fail"
 	Urgency   string
 	Sensitive bool
+	// HoldFor is the session of a team leader to hold the question with:
+	// phei delivers it to the human only when the leader forwards it (see
+	// Release), or answers nothing if the leader does (AnswerAsAgent).
+	HoldFor string
 }
 
 // Answer is a settled question's answer.
@@ -100,11 +104,14 @@ type QuestionView struct {
 	Default   json.RawMessage `json:"default,omitempty"`
 	Urgency   string          `json:"urgency"`
 	Sensitive bool            `json:"sensitive,omitempty"`
-	Created   time.Time       `json:"created"`
-	Expires   time.Time       `json:"expires"`
-	Status    string          `json:"status"`
-	Answer    *Answer         `json:"answer,omitempty"`
-	Settled   *time.Time      `json:"settled,omitempty"`
+	// HeldBy is the team leader's session the question waits with before it
+	// goes to the human; "" once it went out.
+	HeldBy  string     `json:"heldBy,omitempty"`
+	Created time.Time  `json:"created"`
+	Expires time.Time  `json:"expires"`
+	Status  string     `json:"status"`
+	Answer  *Answer    `json:"answer,omitempty"`
+	Settled *time.Time `json:"settled,omitempty"`
 }
 
 // Event is pushed to a principal's subscribers (web inbox, TUI).

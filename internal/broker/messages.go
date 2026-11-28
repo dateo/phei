@@ -23,18 +23,36 @@ const (
 	MsgPrompt = "prompt"
 	// MsgStatus asks the agent to report where it is.
 	MsgStatus = "status"
+
+	// Kinds only agents send each other (see SendAgentMessage).
+
+	// MsgNote is information or a request from a peer.
+	MsgNote = "note"
+	// MsgQuestion hands a team leader a subordinate's question to answer
+	// or forward.
+	MsgQuestion = "question"
+	// MsgTask offers or assigns a task.
+	MsgTask = "task"
+	// MsgResult reports a delegated task's outcome to whoever delegated it.
+	MsgResult = "result"
 )
 
 // Message is one message from the human to an agent session.
 type Message struct {
-	ID        string     `json:"id"`
-	Kind      string     `json:"kind"`
-	Text      string     `json:"text,omitempty"`
-	From      string     `json:"from"`
-	SessionID string     `json:"sessionId"`
-	RunID     string     `json:"runId,omitempty"`
-	Created   time.Time  `json:"created"`
-	Delivered *time.Time `json:"delivered,omitempty"`
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Text      string `json:"text,omitempty"`
+	From      string `json:"from"`
+	SessionID string `json:"sessionId"`
+	RunID     string `json:"runId,omitempty"`
+	// FromSession and FromAgent name the agent that sent it; both "" for
+	// a message from the human.
+	FromSession string     `json:"fromSession,omitempty"`
+	FromAgent   string     `json:"fromAgent,omitempty"`
+	QuestionID  string     `json:"questionId,omitempty"`
+	TaskID      string     `json:"taskId,omitempty"`
+	Created     time.Time  `json:"created"`
+	Delivered   *time.Time `json:"delivered,omitempty"`
 }
 
 // Event types of the back-channel.
@@ -94,6 +112,48 @@ func (b *Broker) SendMessage(principal, sessionID, runID, kind, text string) (Me
 	view := *m
 	b.mu.Unlock()
 	b.publish(principal, Event{Type: EvMessageSent, Message: &view})
+	return view, nil
+}
+
+// AgentMessage is what one agent sends another through phei.
+type AgentMessage struct {
+	Kind       string
+	Text       string
+	QuestionID string
+	TaskID     string
+}
+
+// SendAgentMessage queues a message from one agent session to another of
+// the same user. Agents can't send for another user, and the human's own
+// kinds keep their meaning: phei labels the message as an agent's.
+func (b *Broker) SendAgentMessage(from, to string, am AgentMessage) (Message, error) {
+	switch am.Kind {
+	case MsgStop, MsgStatus, MsgPrompt, MsgNote, MsgQuestion, MsgTask, MsgResult:
+	default:
+		return Message{}, fmt.Errorf("%w: unknown message kind %q", ErrInvalid, am.Kind)
+	}
+	if len(am.Text) > maxPromptLen {
+		return Message{}, fmt.Errorf("%w: a message is at most %d characters", ErrInvalid, maxPromptLen)
+	}
+	b.mu.Lock()
+	src, okSrc := b.sessions[from]
+	dst, okDst := b.sessions[to]
+	if !okSrc || !okDst || src.Principal != dst.Principal {
+		b.mu.Unlock()
+		return Message{}, fmt.Errorf("%w: agent session %q", ErrNotFound, to)
+	}
+	if dst.Closed {
+		b.mu.Unlock()
+		return Message{}, fmt.Errorf("%w: the agent of session %s is no longer connected", ErrSettled, to)
+	}
+	m := &Message{
+		ID: newID("m"), Kind: am.Kind, Text: strings.TrimSpace(am.Text), From: src.Principal, SessionID: to,
+		FromSession: from, FromAgent: src.Agent, QuestionID: am.QuestionID, TaskID: am.TaskID, Created: b.now(),
+	}
+	b.messages = append(b.messages, m)
+	view := *m
+	b.mu.Unlock()
+	b.publish(view.From, Event{Type: EvMessageSent, Message: &view})
 	return view, nil
 }
 

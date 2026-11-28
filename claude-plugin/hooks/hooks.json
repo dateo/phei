@@ -18,6 +18,12 @@
     "Stop": [
       { "hooks": [{ "type": "command", "command": "phei", "args": ["hook", "--wait", "55m"], "timeout": 3600, "statusMessage": "phei" }] }
     ],
+    "StopFailure": [
+      { "hooks": [{ "type": "command", "command": "phei", "args": ["hook"], "timeout": 10 }] }
+    ],
+    "PreCompact": [
+      { "matcher": "auto", "hooks": [{ "type": "command", "command": "phei", "args": ["hook"], "timeout": 10 }] }
+    ],
     "SessionEnd": [
       { "hooks": [{ "type": "command", "command": "phei", "args": ["hook"], "timeout": 5 }] }
     ]

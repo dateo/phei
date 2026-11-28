@@ -39,6 +39,7 @@ type Broker struct {
 	now     func() time.Time
 
 	mu        sync.Mutex
+	onClose   []func(id string)
 	sessions  map[string]*Session
 	runs      map[string]*run
 	questions map[string]*question
@@ -130,10 +131,21 @@ func (b *Broker) CloseSession(id string) {
 			active = append(active, r)
 		}
 	}
+	onClose := b.onClose
 	b.mu.Unlock()
 	for _, r := range active {
 		_ = b.finishRun(r, RunAbandoned, "the agent session ended")
 	}
+	for _, f := range onClose {
+		f(id)
+	}
+}
+
+// OnSessionClose has f called with the id of each session that ends.
+func (b *Broker) OnSessionClose(f func(id string)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.onClose = append(b.onClose, f)
 }
 
 // Sessions lists the sessions of principal, or all with principal "".
@@ -455,7 +467,7 @@ func (b *Broker) Ask(ctx context.Context, sessionID string, req AskRequest) (Que
 			ID: newID("q"), SessionID: s.ID, Agent: s.Agent, Principal: s.Principal,
 			Prompt: req.Prompt, Kind: req.Kind, Options: req.Options, Schema: req.Schema,
 			Surface: req.Surface, Default: req.Default, Urgency: normUrgency(req.Urgency),
-			Sensitive: req.Sensitive, Created: now, Expires: now.Add(req.Timeout), Status: StatusPending,
+			Sensitive: req.Sensitive, HeldBy: req.HoldFor, Created: now, Expires: now.Add(req.Timeout), Status: StatusPending,
 		},
 		done:      make(chan struct{}),
 		onTimeout: req.OnTimeout,
@@ -467,20 +479,74 @@ func (b *Broker) Ask(ctx context.Context, sessionID string, req AskRequest) (Que
 	b.mu.Unlock()
 
 	b.publish(view.Principal, Event{Type: EvQuestionAsked, Question: &view})
+	if view.HeldBy == "" {
+		b.dispatch(q, view)
+	}
+	return view, nil
+}
+
+// dispatch sends a question to its user's channels and arms the
+// escalations, counted from now.
+func (b *Broker) dispatch(q *question, view QuestionView) {
 	d := b.askDelivery(view)
 	b.async(&q.out, func() {
 		for _, rt := range b.routes(view.Principal, driver.EventAsk, "", view.Urgency) {
 			b.deliverAsk(q, rt.Driver, d)
 		}
 	})
+	left := view.Expires.Sub(b.now())
 	later := b.matchRoutes(view.Principal, driver.EventAsk, "", view.Urgency,
-		func(r config.Route) bool { return r.After > 0 && r.After < req.Timeout })
+		func(r config.Route) bool { return r.After > 0 && r.After < left })
 	b.mu.Lock()
 	for _, rt := range later {
 		q.timers = append(q.timers, time.AfterFunc(rt.After, func() { b.escalate(q, rt.Driver) }))
 	}
 	b.mu.Unlock()
+}
+
+// Release sends a question held for a team leader to the human, with the
+// leader's note if any. A question already out or settled is left alone.
+func (b *Broker) Release(id, note string) (QuestionView, error) {
+	b.mu.Lock()
+	q, ok := b.questions[id]
+	if !ok {
+		b.mu.Unlock()
+		return QuestionView{}, fmt.Errorf("%w: question %q", ErrNotFound, id)
+	}
+	if q.Status != StatusPending || q.HeldBy == "" {
+		view := q.QuestionView
+		b.mu.Unlock()
+		return view, nil
+	}
+	q.HeldBy = ""
+	if note = strings.TrimSpace(note); note != "" {
+		q.Prompt += "\n\n(The team leader adds: " + note + ")"
+	}
+	b.saveQuestion(q)
+	view := q.QuestionView
+	b.mu.Unlock()
+	b.publish(view.Principal, Event{Type: EvQuestionAsked, Question: &view})
+	b.dispatch(q, view)
 	return view, nil
+}
+
+// AnswerAsAgent settles a question with an answer an agent gave, such as a
+// team leader for its subordinate: by names the agent for whoever reads the
+// answer. The agent's session must belong to the question's user.
+func (b *Broker) AnswerAsAgent(ctx context.Context, id, sessionID, by string, value json.RawMessage) (QuestionView, error) {
+	b.mu.Lock()
+	s, err := b.session(sessionID)
+	q, ok := b.questions[id]
+	if err != nil || !ok || q.Principal != s.Principal {
+		b.mu.Unlock()
+		return QuestionView{}, fmt.Errorf("%w: question %q", ErrNotFound, id)
+	}
+	kind, options := q.Kind, q.Options
+	b.mu.Unlock()
+	if err := validate(kind, options, value); err != nil {
+		return QuestionView{}, err
+	}
+	return b.settle(q, StatusAnswered, &Answer{Value: value, By: by, Via: "team", At: b.now()})
 }
 
 func checkAsk(req *AskRequest) error {

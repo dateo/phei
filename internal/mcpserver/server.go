@@ -17,6 +17,7 @@ import (
 
 	"gitlab.autonubil.net/czeumer/phei/internal/broker"
 	"gitlab.autonubil.net/czeumer/phei/internal/settings"
+	"gitlab.autonubil.net/czeumer/phei/internal/teams"
 	"gitlab.autonubil.net/czeumer/phei/internal/usage"
 	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
 )
@@ -68,6 +69,8 @@ type Server struct {
 	schemas *mcp.SchemaCache
 	// usage takes report_usage; nil leaves the tool out.
 	usage *usage.Manager
+	// teams has the team tools; nil leaves them out.
+	teams *teams.Manager
 
 	mu      sync.Mutex
 	servers map[string]*mcp.Server
@@ -128,7 +131,7 @@ func (s *Server) HTTPFactory() func(*http.Request) *mcp.Server {
 
 func (s *Server) build(mode string) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "phei", Title: "phei", Version: s.version}, &mcp.ServerOptions{
-		Instructions: Instructions(mode),
+		Instructions: s.instructions(mode),
 		SchemaCache:  s.schemas,
 		GetSessionID: s.nextSessionID,
 		InitializedHandler: func(_ context.Context, req *mcp.InitializedRequest) {
@@ -179,7 +182,17 @@ func (s *Server) build(mode string) *mcp.Server {
 		Description: "Withdraw a question that is no longer needed, e.g. because the human answered it elsewhere. " +
 			"If phei already has an answer, the result has it (status answered) instead.",
 	}, s.cancelQuestion)
+	if s.teams != nil {
+		s.addTeamTools(srv)
+	}
 	return srv
+}
+
+func (s *Server) instructions(mode string) string {
+	if s.teams == nil {
+		return Instructions(mode)
+	}
+	return Instructions(mode) + "\n" + teamInstructions
 }
 
 func sessionID(ss *mcp.ServerSession) string {
@@ -225,10 +238,29 @@ type StartIn struct {
 }
 
 type RunOut struct {
-	RunID     string         `json:"run_id"`
-	Status    string         `json:"status"`
-	Percent   float64        `json:"percent"`
-	FromHuman []HumanMessage `json:"from_human,omitempty"`
+	RunID   string  `json:"run_id"`
+	Status  string  `json:"status"`
+	Percent float64 `json:"percent"`
+	Incoming
+}
+
+// Incoming is what reached an agent session since its last phei call.
+type Incoming struct {
+	FromHuman  []HumanMessage `json:"from_human,omitempty"`
+	FromAgents []AgentMessage `json:"from_agents,omitempty"`
+}
+
+// AgentMessage is a message from another agent of the same human, through
+// a team: a request or information, not the human's instruction.
+type AgentMessage struct {
+	// Kind is note, prompt, status, stop, question, task or result.
+	Kind        string    `json:"kind"`
+	Text        string    `json:"text,omitempty"`
+	From        string    `json:"from"`
+	FromSession string    `json:"from_session"`
+	QuestionID  string    `json:"question_id,omitempty"`
+	TaskID      string    `json:"task_id,omitempty"`
+	Sent        time.Time `json:"sent"`
 }
 
 // HumanMessage is a message from the human over the back-channel.
@@ -240,14 +272,25 @@ type HumanMessage struct {
 	Sent  time.Time `json:"sent"`
 }
 
-// fromHuman takes the messages waiting for session sid (and run runID).
-func (s *Server) fromHuman(sid, runID string) []HumanMessage {
-	var out []HumanMessage
+// incoming takes the messages waiting for session sid (and run runID).
+func (s *Server) incoming(sid, runID string) Incoming {
+	var in Incoming
 	for _, m := range s.b.TakeMessages(sid, runID) {
-		out = append(out, HumanMessage{Kind: m.Kind, Text: m.Text, RunID: m.RunID, Sent: m.Created})
+		if m.FromSession != "" {
+			from := m.FromAgent
+			if s.teams != nil {
+				from = s.teams.Label(m.FromSession)
+			}
+			in.FromAgents = append(in.FromAgents, AgentMessage{Kind: m.Kind, Text: m.Text, From: from, FromSession: m.FromSession,
+				QuestionID: m.QuestionID, TaskID: m.TaskID, Sent: m.Created})
+			continue
+		}
+		in.FromHuman = append(in.FromHuman, HumanMessage{Kind: m.Kind, Text: m.Text, RunID: m.RunID, Sent: m.Created})
 	}
-	return out
+	return in
 }
+
+func (in Incoming) empty() bool { return len(in.FromHuman) == 0 && len(in.FromAgents) == 0 }
 
 type UsageIn struct {
 	Model            string  `json:"model,omitempty" jsonschema:"the model these numbers are for"`
@@ -296,8 +339,9 @@ type CheckIn struct {
 }
 
 type CheckOut struct {
-	FromHuman []HumanMessage `json:"from_human"`
-	Note      string         `json:"note,omitempty"`
+	FromHuman  []HumanMessage `json:"from_human"`
+	FromAgents []AgentMessage `json:"from_agents,omitempty"`
+	Note       string         `json:"note,omitempty"`
 }
 
 func (s *Server) checkMessages(ctx context.Context, req *mcp.CallToolRequest, in CheckIn) (*mcp.CallToolResult, CheckOut, error) {
@@ -305,7 +349,8 @@ func (s *Server) checkMessages(ctx context.Context, req *mcp.CallToolRequest, in
 	if err != nil {
 		return nil, CheckOut{}, err
 	}
-	out := CheckOut{FromHuman: s.fromHuman(sid, in.RunID)}
+	got := s.incoming(sid, in.RunID)
+	out := CheckOut{FromHuman: got.FromHuman, FromAgents: got.FromAgents}
 	if len(out.FromHuman) == 0 {
 		out.FromHuman = []HumanMessage{}
 		out.Note = "Nothing from the human."
@@ -324,7 +369,7 @@ func (s *Server) notifyStart(ctx context.Context, req *mcp.CallToolRequest, in S
 	}
 	v, err := s.b.StartRun(ctx, sid, in.Title, in.Summary, in.Urgency)
 	out := runOut(v)
-	out.FromHuman = s.fromHuman(sid, v.ID)
+	out.Incoming = s.incoming(sid, v.ID)
 	return nil, out, err
 }
 
@@ -342,7 +387,7 @@ func (s *Server) notifyProgress(ctx context.Context, req *mcp.CallToolRequest, i
 	}
 	v, err := s.b.Progress(ctx, sid, in.RunID, in.Message, in.Step, in.Percent)
 	out := runOut(v)
-	out.FromHuman = s.fromHuman(sid, in.RunID)
+	out.Incoming = s.incoming(sid, in.RunID)
 	return nil, out, err
 }
 
@@ -359,7 +404,7 @@ func (s *Server) notifyEnd(ctx context.Context, req *mcp.CallToolRequest, in End
 	}
 	v, err := s.b.EndRun(ctx, sid, in.RunID, in.Status, in.Summary)
 	out := runOut(v)
-	out.FromHuman = s.fromHuman(sid, in.RunID)
+	out.Incoming = s.incoming(sid, in.RunID)
 	return nil, out, err
 }
 
@@ -380,6 +425,7 @@ type AskIn struct {
 	Urgency        string     `json:"urgency,omitempty" jsonschema:"low, normal (default) or high; high may reach more channels"`
 	Sensitive      bool       `json:"sensitive,omitempty" jsonschema:"keep the content off insecure channels"`
 	WaitSeconds    *int       `json:"wait_seconds,omitempty" jsonschema:"how long this call waits for the answer, 0-50, default 20"`
+	To             string     `json:"to,omitempty" jsonschema:"in a team: human to ask the human directly; by default your team leader sees ordinary questions first"`
 }
 
 type AnswerOut struct {
@@ -391,8 +437,8 @@ type AnswerOut struct {
 	Via        string `json:"via,omitempty"`
 	Defaulted  bool   `json:"defaulted,omitempty"`
 	Note       string `json:"note,omitempty"`
-	// FromHuman are back-channel messages; one arriving ends a wait early.
-	FromHuman []HumanMessage `json:"from_human,omitempty"`
+	// Incoming are back-channel messages; one arriving ends a wait early.
+	Incoming
 }
 
 func answerOut(v broker.QuestionView) AnswerOut {
@@ -448,10 +494,12 @@ func (s *Server) askUser(ctx context.Context, req *mcp.CallToolRequest, in AskIn
 	if ar.Default, err = raw(in.Default); err != nil {
 		return nil, AnswerOut{}, err
 	}
+	s.teamAsk(sid, in.To, &ar)
 	q, err := s.b.Ask(ctx, sid, ar)
 	if err != nil {
 		return nil, AnswerOut{}, err
 	}
+	s.teamHeld(q)
 	return s.await(ctx, req, sid, q.ID, orDefault(in.WaitSeconds, 20))
 }
 
@@ -483,10 +531,13 @@ func (s *Server) await(ctx context.Context, req *mcp.CallToolRequest, sid, id st
 			return nil, AnswerOut{}, err
 		}
 		left -= step
-		msgs := s.fromHuman(sid, "")
-		if v.Status != broker.StatusPending || left <= 0 || ctx.Err() != nil || len(msgs) > 0 {
+		msgs := s.incoming(sid, "")
+		if v.Status != broker.StatusPending || left <= 0 || ctx.Err() != nil || !msgs.empty() {
 			out := answerOut(v)
-			out.FromHuman = msgs
+			out.Incoming = msgs
+			if v.Status == broker.StatusPending && v.HeldBy != "" {
+				out.Note = "Your team leader sees this question first; it may answer it, or forward it to the human. Call await_answer later."
+			}
 			return nil, out, nil
 		}
 		if token != nil {
@@ -514,10 +565,10 @@ func (s *Server) cancelQuestion(ctx context.Context, req *mcp.CallToolRequest, i
 		if v.Status == broker.StatusAnswered {
 			out.Note = "phei already had this answer; it came first."
 		}
-		out.FromHuman = s.fromHuman(sid, "")
+		out.Incoming = s.incoming(sid, "")
 		return nil, out, nil
 	}
 	out := answerOut(v)
-	out.FromHuman = s.fromHuman(sid, "")
+	out.Incoming = s.incoming(sid, "")
 	return nil, out, err
 }

@@ -12,6 +12,7 @@ import (
 	"gitlab.autonubil.net/czeumer/phei/internal/broker"
 	"gitlab.autonubil.net/czeumer/phei/internal/mcpserver"
 	"gitlab.autonubil.net/czeumer/phei/internal/settings"
+	"gitlab.autonubil.net/czeumer/phei/internal/teams"
 	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
 	"gitlab.autonubil.net/czeumer/phei/internal/usage"
 )
@@ -27,6 +28,8 @@ var (
 	bucketSettings  = []byte("settings")
 	bucketSessions  = []byte("mcp_sessions")
 	bucketUsage     = []byte("usage")
+	bucketTeams     = []byte("teams")
+	bucketTasks     = []byte("tasks")
 	keyVersion      = []byte("version")
 )
 
@@ -57,7 +60,7 @@ func Open(path string) (*Bolt, error) {
 		return nil, err
 	}
 	err = db.Update(func(tx *bbolt.Tx) error {
-		for _, name := range [][]byte{bucketMeta, bucketRuns, bucketQuestions, bucketTokens, bucketSettings, bucketSessions, bucketUsage} {
+		for _, name := range [][]byte{bucketMeta, bucketRuns, bucketQuestions, bucketTokens, bucketSettings, bucketSessions, bucketUsage, bucketTeams, bucketTasks} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}
@@ -238,6 +241,40 @@ func (s *Bolt) LoadUsage() (out []usage.Record, err error) {
 				return fmt.Errorf("usage %q: %w", k, err)
 			}
 			out = append(out, r)
+			return nil
+		})
+	})
+	return out, err
+}
+
+func (s *Bolt) PutTeam(t teams.Team) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return put(tx.Bucket(bucketTeams), t.ID, t) })
+}
+
+func (s *Bolt) DeleteTeam(id string) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return tx.Bucket(bucketTeams).Delete([]byte(id)) })
+}
+
+func (s *Bolt) LoadTeams() ([]teams.Team, error) { return loadAll[teams.Team](s, bucketTeams) }
+
+func (s *Bolt) PutTask(t teams.Task) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return put(tx.Bucket(bucketTasks), t.ID, t) })
+}
+
+func (s *Bolt) DeleteTask(id string) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return tx.Bucket(bucketTasks).Delete([]byte(id)) })
+}
+
+func (s *Bolt) LoadTasks() ([]teams.Task, error) { return loadAll[teams.Task](s, bucketTasks) }
+
+func loadAll[T any](s *Bolt, bucket []byte) (out []T, err error) {
+	err = s.db.View(func(tx *bbolt.Tx) error {
+		return tx.Bucket(bucket).ForEach(func(k, v []byte) error {
+			var x T
+			if err := json.Unmarshal(v, &x); err != nil {
+				return fmt.Errorf("%s %q: %w", bucket, k, err)
+			}
+			out = append(out, x)
 			return nil
 		})
 	})
