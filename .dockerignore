@@ -1,0 +1,9 @@
+# Local state and secrets never go into an image.
+.env
+*.env
+phei.yaml
+phei.db
+/phei
+/plugins/
+.git
+.github

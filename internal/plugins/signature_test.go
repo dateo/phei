@@ -175,7 +175,7 @@ func TestOnlySignedPluginsStart(t *testing.T) {
 	dir, execDir := t.TempDir(), t.TempDir()
 	path := filepath.Join(dir, "phei-driver-echo")
 	var logs syncBuffer
-	h := New(&config.Config{PluginDir: dir, PluginExecDir: execDir, PluginKeys: []string{key.line()}},
+	h := New(&config.Config{PluginDir: dir, PluginExecDir: execDir, PluginKeys: []string{key.line()}, Drivers: echoOn},
 		slog.New(slog.NewTextHandler(&logs, nil)), nil)
 	t.Cleanup(h.Close)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -226,7 +226,7 @@ func TestUnsignedPluginsStartWithoutKeys(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "phei-driver-echo"), bin)
 	var logs syncBuffer
-	h := New(&config.Config{PluginDir: dir}, slog.New(slog.NewTextHandler(&logs, nil)), nil)
+	h := New(&config.Config{PluginDir: dir, Drivers: echoOn}, slog.New(slog.NewTextHandler(&logs, nil)), nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	if err := h.Start(ctx); err != nil {
@@ -262,3 +262,6 @@ func TestKeysFromFiles(t *testing.T) {
 		t.Fatal("started with a bad key")
 	}
 }
+
+// echoOn is a config section that has phei start the echo plugin.
+var echoOn = map[string]any{"echo": map[string]any{}}

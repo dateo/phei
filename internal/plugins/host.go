@@ -296,6 +296,13 @@ func (h *Host) load(ctx context.Context, path string) {
 		return
 	}
 	name := nameOf(path)
+	if _, ok := h.cfg.Drivers[name]; !ok {
+		// Only plugins the config asks for run; a plugin directory (or an
+		// image) may hold more. `drivers: {name: {}}` runs one on its defaults.
+		h.log.Info("plugin not started: the config has no section for it", "plugin", name, "path", path,
+			"enable", "drivers: {"+name+": {...}}")
+		return
+	}
 	cur := h.current(path)
 	if cur != nil && !st.ModTime().After(cur.modTime) {
 		return
