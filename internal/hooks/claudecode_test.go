@@ -195,7 +195,7 @@ func TestPermissionWhileAway(t *testing.T) {
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		if !strings.Contains(q.Prompt, "run `rm -rf node_modules` (in shop)") || q.Kind != driver.KindConfirm || !q.Sensitive {
+		if !strings.Contains(q.Prompt, "run `rm -rf node_modules` (in shop)") || q.Kind != driver.KindConfirm || !q.Sensitive || q.Urgency != "high" {
 			t.Fatalf("question: %+v", q)
 		}
 		if _, err := f.b.Answer(context.Background(), q.ID, "alice", "matrix", json.RawMessage(answer)); err != nil {
@@ -229,13 +229,87 @@ func TestPermissionWhileAway(t *testing.T) {
 		t.Fatalf("AskUserQuestion: %v", out)
 	}
 
-	// At the terminal (mirror), phei only says Claude is waiting there.
-	_, _ = f.set.SetQuestionMode("alice", settings.ModeMirror)
+	// Asking only at the terminal (local), phei only says Claude is waiting there.
+	_, _ = f.set.SetQuestionMode("alice", settings.ModeLocal)
 	if out := f.event("PermissionRequest", bash("git push"), time.Second); out != nil {
-		t.Fatalf("mirror: %v", out)
+		t.Fatalf("local: %v", out)
 	}
 	if r := f.run(run); !strings.Contains(r.Message, "Waiting for your permission at the terminal: run `git push`") {
 		t.Fatalf("progress: %q", r.Message)
+	}
+}
+
+// pending waits for the user's open question.
+func (f *fixture) pending() broker.QuestionView {
+	f.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		qs, _ := f.b.Inbox("alice")
+		for _, q := range qs {
+			if q.Status == broker.StatusPending {
+				return q
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	f.t.Fatal("no open question")
+	return broker.QuestionView{}
+}
+
+// permissionAsync sends a permission prompt and returns where its output
+// arrives.
+func (f *fixture) permissionAsync(cmd string) <-chan map[string]any {
+	done := make(chan map[string]any, 1)
+	go func() { done <- f.event("PermissionRequest", bash(cmd), 5*time.Second) }()
+	return done
+}
+
+// TestPermissionMirrored: at the terminal (mirror), a permission prompt is
+// also a question in phei; an answer there decides it.
+func TestPermissionMirrored(t *testing.T) {
+	f := setup(t, settings.ModeMirror)
+	f.startTurn("Ship it")
+	done := f.permissionAsync("git push")
+	q := f.pending()
+	// Normal urgency: the terminal asks too, so routes for high urgency stay quiet.
+	if !strings.Contains(q.Prompt, "run `git push`") || q.Kind != driver.KindConfirm || !q.Sensitive || q.Urgency != "normal" {
+		t.Fatalf("question: %+v", q)
+	}
+	if _, err := f.b.Answer(context.Background(), q.ID, "alice", "inbox", json.RawMessage("true")); err != nil {
+		t.Fatal(err)
+	}
+	out := <-done
+	hso, _ := out["hookSpecificOutput"].(map[string]any)
+	if d, _ := hso["decision"].(map[string]any); d["behavior"] != "allow" {
+		t.Fatalf("decision: %v", out)
+	}
+}
+
+// TestPermissionAnsweredAtTerminal: when the session goes on (the tool ran,
+// the turn stopped, a new prompt came), the terminal answered: the hook
+// returns no decision at once and the question is withdrawn. In both modes
+// that ask through phei.
+func TestPermissionAnsweredAtTerminal(t *testing.T) {
+	for _, mode := range []string{settings.ModeMirror, settings.ModePhei} {
+		for _, next := range []string{"PostToolUse", "Stop", "UserPromptSubmit"} {
+			f := setup(t, mode)
+			f.startTurn("Ship it")
+			done := f.permissionAsync("git push")
+			q := f.pending()
+			go f.event(next, bash("git push"), 50*time.Millisecond)
+			select {
+			case out := <-done:
+				if out != nil {
+					t.Fatalf("%s/%s: decided %v", mode, next, out)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("%s/%s: hook still waits", mode, next)
+			}
+			eventually(t, mode+"/"+next+": question withdrawn", func() bool {
+				x, err := f.b.Question("alice", q.ID)
+				return err == nil && x.Status == broker.StatusCancelled
+			})
+		}
 	}
 }
 

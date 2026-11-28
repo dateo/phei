@@ -9,7 +9,8 @@ Claude's work, whatever the model decides to call:
 | you send a prompt | reports the turn as a run, named after the prompt, and tells Claude the run's id for its progress reports |
 | before each tool call | hands Claude the messages you sent through phei. After **Stop**, it turns every further tool call away until Claude ends its turn |
 | you ask for the status | answers for Claude right away: how long it has worked, how many tool calls, what it is doing now |
-| Claude asks for permission | while you are **away**, asks you (👍 / 👎 on your phone). Otherwise it notes in the run that Claude waits for you at the terminal |
+| Claude asks for permission | asks you through phei too (👍 / 👎 on your phone, or the inbox), unless your question mode is `local`. The first answer wins: at the terminal or through phei |
+| a tool has run | withdraws a permission question you answered at the terminal |
 | Claude finishes | ends the run with Claude's last message. While you are **away**, it waits for your reply first: a prompt has Claude go on in the same run |
 | the session ends | ends what is still running |
 
@@ -23,8 +24,19 @@ Your **question mode** decides whether hooks wait for you:
 
 | Mode | Permission prompts | A finished turn |
 |---|---|---|
-| `phei` (away) | phei asks you; your answer allows or denies. No answer in time: the terminal asks as usual | waits for your reply; a prompt continues the turn, a stop or no reply ends it |
-| `mirror` (default), `local` | the terminal asks; the run says Claude waits there | the run ends |
+| `phei` (away) | phei asks you (urgency high); your answer allows or denies. No answer in time: the terminal asks as usual | waits for your reply; a prompt continues the turn, a stop or no reply ends it |
+| `mirror` (default) | the terminal and phei ask (urgency normal); the first answer wins | the run ends |
+| `local` | the terminal asks; the run says Claude waits there | the run ends |
+
+When you allow at the terminal, phei learns it from the session's next event
+(the tool ran, the turn stopped, a new prompt) and withdraws its question.
+When you deny there, Claude Code interrupts the turn and ends the waiting hook,
+which withdraws the question as well.
+
+In `mirror`, permission questions reach your routes like any question. To keep
+your phone quiet while you're at the terminal, route it with
+`min_urgency: high`, which only away-mode prompts reach, or with `after:`
+(say `2m`), which a prompt you answered at the terminal never reaches.
 
 Prompts, status requests and stop reach Claude in every mode. Switch with
 `phei settings question-mode phei` before you leave and `… mirror` when you're
