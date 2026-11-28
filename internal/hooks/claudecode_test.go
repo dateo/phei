@@ -224,9 +224,9 @@ func TestPermissionWhileAway(t *testing.T) {
 			t.Fatalf("left open: %+v", q)
 		}
 	}
-	// Tools with their own dialog stay in the terminal.
-	if out := f.event("PermissionRequest", map[string]any{"tool_name": "AskUserQuestion"}, time.Second); out != nil {
-		t.Fatalf("AskUserQuestion: %v", out)
+	// Plan approval keeps its own dialog in the terminal.
+	if out := f.event("PermissionRequest", map[string]any{"tool_name": "ExitPlanMode"}, time.Second); out != nil {
+		t.Fatalf("ExitPlanMode: %v", out)
 	}
 
 	// Asking only at the terminal (local), phei only says Claude is waiting there.
@@ -486,5 +486,124 @@ func TestHooksInATeam(t *testing.T) {
 	}
 	if v := tm.Task(task.ID); v.RunID == "" {
 		t.Fatalf("the task's run isn't linked: %+v", v)
+	}
+}
+
+// askUserQuestion is AskUserQuestion's tool input.
+func askUserQuestion(questions ...map[string]any) map[string]any {
+	return map[string]any{"tool_name": "AskUserQuestion", "tool_input": map[string]any{"questions": questions}}
+}
+
+func uq(question string, multi bool, labels ...string) map[string]any {
+	var opts []any
+	for _, l := range labels {
+		opts = append(opts, map[string]any{"label": l, "description": "the " + l + " one"})
+	}
+	return map[string]any{"question": question, "header": "H", "multiSelect": multi, "options": opts}
+}
+
+// questionAsync sends AskUserQuestion's permission request and returns where
+// its output arrives.
+func (f *fixture) questionAsync(in map[string]any) <-chan map[string]any {
+	done := make(chan map[string]any, 1)
+	go func() { done <- f.event("PermissionRequest", in, 5*time.Second) }()
+	return done
+}
+
+// updatedAnswers is the answers Claude gets in the tool's updated input.
+func updatedAnswers(t *testing.T, out map[string]any) map[string]any {
+	t.Helper()
+	hso, _ := out["hookSpecificOutput"].(map[string]any)
+	d, _ := hso["decision"].(map[string]any)
+	in, _ := d["updatedInput"].(map[string]any)
+	if d["behavior"] != "allow" || in["questions"] == nil {
+		t.Fatalf("decision: %v", out)
+	}
+	a, _ := in["answers"].(map[string]any)
+	return a
+}
+
+// TestAskUserQuestionChoice: Claude's own question (AskUserQuestion) is also
+// asked through phei; one question with one answer is a choice, and the
+// answer reaches Claude as the tool's answers. Answered at the terminal, the
+// question is withdrawn.
+func TestAskUserQuestionChoice(t *testing.T) {
+	f := setup(t, settings.ModeMirror)
+	f.startTurn("Paint it")
+	in := askUserQuestion(uq("Which color?", false, "Red", "Blue"))
+	done := f.questionAsync(in)
+	q := f.pending()
+	if q.Kind != driver.KindChoice || q.Prompt != "Which color?" || len(q.Options) != 2 ||
+		q.Options[1].ID != "Blue" || q.Options[1].Label != "Blue: the Blue one" || q.Urgency != "normal" {
+		t.Fatalf("question: %+v", q)
+	}
+	if _, err := f.b.Answer(context.Background(), q.ID, "alice", "inbox", json.RawMessage(`"Blue"`)); err != nil {
+		t.Fatal(err)
+	}
+	if a := updatedAnswers(t, <-done); a["Which color?"] != "Blue" || len(a) != 1 {
+		t.Fatalf("answers: %v", a)
+	}
+
+	done = f.questionAsync(in)
+	q = f.pending()
+	go f.event("PostToolUse", map[string]any{"tool_name": "AskUserQuestion"}, 50*time.Millisecond)
+	select {
+	case out := <-done:
+		if out != nil {
+			t.Fatalf("answered at the terminal, yet decided: %v", out)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("hook still waits")
+	}
+	eventually(t, "question withdrawn", func() bool {
+		x, err := f.b.Question("alice", q.ID)
+		return err == nil && x.Status == broker.StatusCancelled
+	})
+}
+
+// TestAskUserQuestionForm: several questions, or one with several answers,
+// are a form: a select per question, a checkbox per option of a multiple
+// choice; the answers reach Claude per question, several joined with ", ".
+func TestAskUserQuestionForm(t *testing.T) {
+	f := setup(t, settings.ModePhei)
+	f.startTurn("Plan the trip")
+	done := f.questionAsync(askUserQuestion(uq("Where to?", false, "Rome", "Oslo"), uq("Who comes?", true, "Ann", "Bo", "Cy")))
+	q := f.pending()
+	var schema struct {
+		Properties map[string]struct {
+			Title string   `json:"title"`
+			Type  string   `json:"type"`
+			Enum  []string `json:"enum"`
+		} `json:"properties"`
+		Required []string `json:"required"`
+	}
+	if err := json.Unmarshal(q.Schema, &schema); err != nil || q.Kind != driver.KindForm || q.Urgency != "high" {
+		t.Fatalf("question: %+v (%v)", q, err)
+	}
+	p := schema.Properties
+	if p["q1"].Title != "Where to?" || strings.Join(p["q1"].Enum, ",") != "Rome,Oslo" ||
+		p["q2_2"].Type != "boolean" || p["q2_2"].Title != "Who comes? Bo" || len(p) != 4 ||
+		strings.Join(schema.Required, ",") != "q1" {
+		t.Fatalf("schema: %s", q.Schema)
+	}
+	answer := `{"q1":"Oslo","q2_1":true,"q2_2":false,"q2_3":true}`
+	if _, err := f.b.Answer(context.Background(), q.ID, "alice", "inbox", json.RawMessage(answer)); err != nil {
+		t.Fatal(err)
+	}
+	if a := updatedAnswers(t, <-done); a["Where to?"] != "Oslo" || a["Who comes?"] != "Ann, Cy" || len(a) != 2 {
+		t.Fatalf("answers: %v", a)
+	}
+}
+
+// TestAskUserQuestionLocal: asking only at the terminal (local), phei stays
+// out of Claude's questions.
+func TestAskUserQuestionLocal(t *testing.T) {
+	f := setup(t, settings.ModeLocal)
+	f.startTurn("Paint it")
+	if out := f.event("PermissionRequest", askUserQuestion(uq("Which color?", false, "Red", "Blue")), time.Second); out != nil {
+		t.Fatalf("local: %v", out)
+	}
+	if qs, _ := f.b.Inbox("alice"); len(qs) != 0 {
+		t.Fatalf("asked: %+v", qs)
 	}
 }

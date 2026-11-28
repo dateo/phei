@@ -323,36 +323,59 @@ func (h *ClaudeCode) preToolUse(ctx context.Context, sid string, s *ccSession, i
 	return nil, nil
 }
 
-// permission puts a permission prompt to the human while they are away;
-// otherwise it only tells them Claude waits at the terminal.
+// permission puts a permission prompt, or a question of Claude's own
+// (AskUserQuestion), to the human through phei too, unless they ask only at
+// the terminal (local); the first answer wins.
 func (h *ClaudeCode) permission(ctx context.Context, principal, sid string, s *ccSession, in input, wait time.Duration) (map[string]any, error) {
-	switch in.ToolName {
-	case "AskUserQuestion", "ExitPlanMode":
-		return nil, nil // they need the terminal's own dialog
+	if in.ToolName == "ExitPlanMode" {
+		return nil, nil // plan approval needs the terminal's own dialog
 	}
-	what := describe(in.ToolName, in.ToolInput)
-	s.mu.Lock()
-	run := s.run
-	s.mu.Unlock()
-	if h.mode(principal) == settings.ModeLocal {
-		if run != "" {
-			_, _ = h.b.Progress(ctx, sid, run, "Waiting for your permission at the terminal: "+what, "", 0)
+	mode := h.mode(principal)
+	if mode == settings.ModeLocal {
+		s.mu.Lock()
+		run := s.run
+		s.mu.Unlock()
+		if run != "" && in.ToolName != "AskUserQuestion" {
+			_, _ = h.b.Progress(ctx, sid, run, "Waiting for your permission at the terminal: "+describe(in.ToolName, in.ToolInput), "", 0)
 		}
 		return nil, nil
 	}
 	// Away, phei is the only way to answer; at the terminal (mirror) it asks
 	// too, so routes for high urgency can stay quiet.
 	urgency := "high"
-	if h.mode(principal) == settings.ModeMirror {
+	if mode == settings.ModeMirror {
 		urgency = "normal"
 	}
-	q, err := h.b.Ask(ctx, sid, broker.AskRequest{
-		Prompt:    fmt.Sprintf("Claude Code wants to %s (in %s). Allow it?", what, filepath.Base(in.Cwd)),
+	if in.ToolName == "AskUserQuestion" {
+		return h.claudeQuestion(ctx, sid, s, in, wait, urgency)
+	}
+	got, err := h.askThrough(ctx, sid, s, broker.AskRequest{
+		Prompt:    fmt.Sprintf("Claude Code wants to %s (in %s). Allow it?", describe(in.ToolName, in.ToolInput), filepath.Base(in.Cwd)),
 		Kind:      driver.KindConfirm,
 		Timeout:   wait,
 		Urgency:   urgency,
 		Sensitive: true, // commands and paths can hold secrets
-	})
+	}, wait)
+	if err != nil || got == nil {
+		return nil, err
+	}
+	decision := map[string]any{"behavior": "allow"}
+	if string(got.Value) != "true" {
+		decision = map[string]any{"behavior": "deny", "message": "The human denied this through phei (" + got.By + " via " + got.Via + ")."}
+	}
+	return permissionDecision(decision), nil
+}
+
+func permissionDecision(decision map[string]any) map[string]any {
+	return map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": decision}}
+}
+
+// askThrough asks req through phei and waits for the answer, or nil when
+// there is none in time or the terminal answered first (the session went
+// on): then the question is withdrawn and the terminal decides, as without
+// phei.
+func (h *ClaudeCode) askThrough(ctx context.Context, sid string, s *ccSession, req broker.AskRequest, wait time.Duration) (*broker.Answer, error) {
+	q, err := h.b.Ask(ctx, sid, req)
 	if err != nil {
 		return nil, err
 	}
@@ -363,16 +386,113 @@ func (h *ClaudeCode) permission(ctx context.Context, principal, sid string, s *c
 	s.mu.Unlock()
 	got, err := h.b.Await(waitCtx, sid, q.ID, wait)
 	if err != nil || got.Status != broker.StatusAnswered || got.Answer == nil {
-		// No answer, or answered at the terminal: withdraw the question; the
-		// terminal decides, as without phei.
 		_, _ = h.b.Cancel(context.WithoutCancel(ctx), sid, q.ID)
 		return nil, nil
 	}
-	decision := map[string]any{"behavior": "allow"}
-	if string(got.Answer.Value) != "true" {
-		decision = map[string]any{"behavior": "deny", "message": "The human denied this through phei (" + got.Answer.By + " via " + got.Answer.Via + ")."}
+	return got.Answer, nil
+}
+
+// userQuestion is one question of AskUserQuestion's input.
+type userQuestion struct {
+	Question    string `json:"question"`
+	MultiSelect bool   `json:"multiSelect"`
+	Options     []struct {
+		Label       string `json:"label"`
+		Description string `json:"description"`
+	} `json:"options"`
+}
+
+// claudeQuestion asks Claude's own question (AskUserQuestion) through phei:
+// one question with one answer as a choice, else as a form with a select per
+// question and a checkbox per option of a multiple choice. The answers go to
+// Claude in the tool's input, as the terminal's dialog would give them.
+func (h *ClaudeCode) claudeQuestion(ctx context.Context, sid string, s *ccSession, in input, wait time.Duration, urgency string) (map[string]any, error) {
+	var tool map[string]any
+	var parsed struct {
+		Questions []userQuestion `json:"questions"`
 	}
-	return map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": decision}}, nil
+	if json.Unmarshal(in.ToolInput, &tool) != nil || json.Unmarshal(in.ToolInput, &parsed) != nil || len(parsed.Questions) == 0 {
+		return nil, nil // nothing phei can show: the terminal asks
+	}
+	qs := parsed.Questions
+	req := broker.AskRequest{Timeout: wait, Urgency: urgency}
+	if len(qs) == 1 && !qs[0].MultiSelect {
+		req.Prompt, req.Kind = qs[0].Question, driver.KindChoice
+		for _, o := range qs[0].Options {
+			label := o.Label
+			if o.Description != "" {
+				label += ": " + o.Description
+			}
+			req.Options = append(req.Options, driver.Option{ID: o.Label, Label: label})
+		}
+	} else {
+		props, required, prompts := map[string]any{}, []string{}, []string{}
+		for i, q := range qs {
+			key := fmt.Sprintf("q%d", i+1)
+			prompts = append(prompts, q.Question)
+			if !q.MultiSelect {
+				var labels []string
+				for _, o := range q.Options {
+					labels = append(labels, o.Label)
+				}
+				props[key] = map[string]any{"title": q.Question, "type": "string", "enum": labels}
+				required = append(required, key)
+				continue
+			}
+			for j, o := range q.Options {
+				props[fmt.Sprintf("%s_%d", key, j+1)] = map[string]any{"title": q.Question + " " + o.Label, "type": "boolean"}
+			}
+		}
+		req.Prompt, req.Kind = strings.Join(prompts, "\n"), driver.KindForm
+		req.Schema, _ = json.Marshal(map[string]any{"type": "object", "properties": props, "required": required})
+	}
+	got, err := h.askThrough(ctx, sid, s, req, wait)
+	if err != nil || got == nil {
+		return nil, err
+	}
+	answers, ok := userAnswers(qs, req.Kind, got.Value)
+	if !ok {
+		return nil, nil // an answer phei can't map: the terminal asks
+	}
+	tool["answers"] = answers
+	return permissionDecision(map[string]any{"behavior": "allow", "updatedInput": tool}), nil
+}
+
+// userAnswers maps phei's answer to AskUserQuestion's answers: the chosen
+// label per question, several joined with ", ".
+func userAnswers(qs []userQuestion, kind string, value json.RawMessage) (map[string]any, bool) {
+	answers := map[string]any{}
+	if kind == driver.KindChoice {
+		var label string
+		if json.Unmarshal(value, &label) != nil || label == "" {
+			return nil, false
+		}
+		answers[qs[0].Question] = label
+		return answers, true
+	}
+	var form map[string]any
+	if json.Unmarshal(value, &form) != nil {
+		return nil, false
+	}
+	for i, q := range qs {
+		key := fmt.Sprintf("q%d", i+1)
+		if !q.MultiSelect {
+			label, _ := form[key].(string)
+			if label == "" {
+				return nil, false
+			}
+			answers[q.Question] = label
+			continue
+		}
+		var chosen []string
+		for j, o := range q.Options {
+			if on, _ := form[fmt.Sprintf("%s_%d", key, j+1)].(bool); on {
+				chosen = append(chosen, o.Label)
+			}
+		}
+		answers[q.Question] = strings.Join(chosen, ", ")
+	}
+	return answers, true
 }
 
 // stop ends the turn's run, or, while the human is away, waits for them to
