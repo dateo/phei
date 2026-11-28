@@ -1,0 +1,23 @@
+{
+  "name": "phei",
+  "version": "0.1.0",
+  "description": "Reach the human you work for through phei: progress, questions and their messages in chat, mail or the web inbox. Adds phei's MCP tools and hooks that report each turn, pass on the human's messages, stop when asked, and, while they are away, answer permission prompts and continue from their phone.",
+  "homepage": "https://gitlab.autonubil.net/czeumer/phei",
+  "license": "Apache-2.0",
+  "userConfig": {
+    "url": {
+      "type": "string",
+      "title": "phei server",
+      "description": "Where phei runs, e.g. http://127.0.0.1:7777",
+      "default": "http://127.0.0.1:7777",
+      "required": true
+    },
+    "token": {
+      "type": "string",
+      "title": "phei access token",
+      "description": "Your token, from `phei token` or the web inbox",
+      "sensitive": true,
+      "required": true
+    }
+  }
+}

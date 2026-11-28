@@ -1,0 +1,91 @@
+# Claude Code
+
+Any agent can use phei over MCP. For Claude Code, phei also comes as a
+**plugin**. It adds phei's MCP tools and **hooks**, which act at fixed points of
+Claude's work, whatever the model decides to call:
+
+| When | phei… |
+|---|---|
+| you send a prompt | reports the turn as a run, named after the prompt, and tells Claude the run's id for its progress reports |
+| before each tool call | hands Claude the messages you sent through phei. After **Stop**, it turns every further tool call away until Claude ends its turn |
+| you ask for the status | answers for Claude right away: how long it has worked, how many tool calls, what it is doing now |
+| Claude asks for permission | while you are **away**, asks you (👍 / 👎 on your phone). Otherwise it notes in the run that Claude waits for you at the terminal |
+| Claude finishes | ends the run with Claude's last message. While you are **away**, it waits for your reply first: a prompt has Claude go on in the same run |
+| the session ends | ends what is still running |
+
+MCP alone can't do this: an agent only hears from phei when it calls phei, so
+a stop could wait until its next phei call, and permission prompts and
+finished turns need someone at the terminal.
+
+## Away or at the terminal
+
+Your **question mode** decides whether hooks wait for you:
+
+| Mode | Permission prompts | A finished turn |
+|---|---|---|
+| `phei` (away) | phei asks you; your answer allows or denies. No answer in time: the terminal asks as usual | waits for your reply; a prompt continues the turn, a stop or no reply ends it |
+| `mirror` (default), `local` | the terminal asks; the run says Claude waits there | the run ends |
+
+Prompts, status requests and stop reach Claude in every mode. Switch with
+`phei settings question-mode phei` before you leave and `… mirror` when you're
+back, or in the web inbox. Hooks follow a change at once; MCP instructions
+follow it in sessions started afterwards.
+
+On Matrix, replying to a waiting turn is a message in the run's thread, or
+straight into the DM when it's the only run (see
+[matrix.md](matrix.md#talking-to-agents)). In the web inbox, use **Prompt…** on
+the run.
+
+## Install
+
+1. **`phei` on your `PATH`**: the hooks run `phei hook`.
+
+   ```sh
+   go install gitlab.autonubil.net/czeumer/phei@latest
+   ```
+
+2. **The plugin**, from this repository's marketplace:
+
+   ```sh
+   claude plugin marketplace add https://gitlab.autonubil.net/czeumer/phei.git
+   claude plugin install phei@phei
+   ```
+
+   or from a checkout: `claude plugin marketplace add ./phei`. Claude Code asks
+   for phei's URL (default `http://127.0.0.1:7777`) and your token (from
+   `phei token` or the web inbox). The token goes into your system's credential
+   store, not into `settings.json`.
+
+3. If you added phei with `claude mcp add` before, remove that entry
+   (`claude mcp remove phei`). The plugin brings its own, and two would offer
+   every tool twice.
+
+To try the plugin without installing it: `claude --plugin-dir ./claude-plugin`,
+with `PHEI_URL` and `PHEI_TOKEN` in the environment for the hooks.
+
+## Details
+
+- **Endpoint.** `phei hook` posts each event as it comes to
+  `POST /api/hooks/claude-code` with your token, and prints phei's answer for
+  Claude Code. The logic lives in phei (`internal/hooks`), so the plugin only
+  changes when hook events do.
+- **phei down?** `phei hook` never fails a hook. Without phei, Claude Code works
+  as if the plugin weren't there; the reason goes to stderr, which Claude Code's
+  debug log shows (`claude --debug hooks`).
+- **Waiting.** Permission prompts and finished turns wait up to 55 minutes
+  (`phei hook --wait`), within the hooks' one-hour timeout. Claude Code shows
+  "phei" in the spinner meanwhile.
+- **Sessions.** Each Claude Code session is a phei session `cc-<session id>`
+  of agent `claude-code`. Claude's own MCP connection is a second session of
+  yours. It can report on the turn's run, because any session of yours can.
+- **Privacy.** The run's title is the first line of your prompt, and a waiting
+  turn shows Claude's last message: both go to your channels. Permission
+  questions show the command or file, and are marked sensitive: channels that
+  aren't secure get only the link to phei.
+- **Who may answer.** As for every question: only the person the session
+  belongs to, from a channel address phei knows for them or logged in to phei.
+- **Limits.** Claude Code continues a turn from a Stop hook at most eight times
+  in a row without a tool call in between (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`).
+  `AskUserQuestion` and plan approval keep their own dialogs in the terminal.
+  A turn waiting on background work (a shell, a subagent) stays active until
+  Claude stops again.

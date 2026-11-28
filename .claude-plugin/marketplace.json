@@ -1,0 +1,12 @@
+{
+  "name": "phei",
+  "description": "phei for Claude Code",
+  "owner": { "name": "phei" },
+  "plugins": [
+    {
+      "name": "phei",
+      "source": "./claude-plugin",
+      "description": "phei's MCP tools and hooks: turns as runs, your messages, stop, and permission prompts and continuing from your phone while you are away"
+    }
+  ]
+}

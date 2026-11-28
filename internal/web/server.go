@@ -28,6 +28,7 @@ import (
 
 	"gitlab.autonubil.net/czeumer/phei/internal/broker"
 	"gitlab.autonubil.net/czeumer/phei/internal/config"
+	"gitlab.autonubil.net/czeumer/phei/internal/hooks"
 	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
 	"gitlab.autonubil.net/czeumer/phei/internal/settings"
 	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
@@ -48,6 +49,7 @@ type Server struct {
 	tokens   *tokens.Manager
 	settings *settings.Manager // nil: everyone has the defaults
 	usage    *usage.Manager    // nil: no usage reports
+	ccHooks  *hooks.ClaudeCode // nil: no agent hooks
 	log      *slog.Logger
 	secret   []byte
 	oidc     *oidcLogin // nil without oidc in the config
@@ -77,6 +79,9 @@ func (s *Server) SetMCPWrap(f func(http.Handler) http.Handler) { s.mcpWrap = f }
 // SetUsage wires usage reports.
 func (s *Server) SetUsage(m *usage.Manager) { s.usage = m }
 
+// SetHooks wires Claude Code's hooks.
+func (s *Server) SetHooks(h *hooks.ClaudeCode) { s.ccHooks = h }
+
 // SetSettings wires the users' settings.
 func (s *Server) SetSettings(m *settings.Manager) { s.settings = m }
 
@@ -103,6 +108,7 @@ func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler
 	mux.HandleFunc("PUT /api/settings", s.authed(s.putSettings))
 	mux.HandleFunc("POST /api/usage", s.authed(s.reportUsage))
 	mux.HandleFunc("GET /api/usage", s.authed(s.usageSummary))
+	mux.HandleFunc("POST /api/hooks/claude-code", s.authed(s.claudeCodeHook))
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.HandleFunc("GET /api/me", s.authed(s.me))
@@ -276,6 +282,34 @@ func (s *Server) reportUsage(w http.ResponseWriter, r *http.Request, p string) {
 		return
 	}
 	writeJSON(w, rec.Report)
+}
+
+// claudeCodeHook takes one Claude Code hook event, as `phei hook` forwards
+// it, and answers with the hook's output. ?wait (a duration) is how long the
+// hook may wait for the human.
+func (s *Server) claudeCodeHook(w http.ResponseWriter, r *http.Request, p string) {
+	if s.ccHooks == nil {
+		writeErr(w, http.StatusNotImplemented, "hooks are not available on this server")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "send the hook's input as JSON")
+		return
+	}
+	wait, _ := time.ParseDuration(r.URL.Query().Get("wait"))
+	out, err := s.ccHooks.Handle(r.Context(), p, body, wait)
+	switch {
+	case errors.Is(err, broker.ErrInvalid):
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
+	case err != nil:
+		s.log.Warn("claude code hook", "user", p, "err", err)
+		writeErr(w, http.StatusInternalServerError, "the hook failed")
+	case out == nil:
+		writeJSON(w, map[string]any{})
+	default:
+		writeJSON(w, out)
+	}
 }
 
 // usageSummary sums the user's usage of the last ?days (default 30).

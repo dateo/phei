@@ -1,0 +1,25 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "phei", "args": ["hook"], "timeout": 10 }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "phei", "args": ["hook"], "timeout": 10 }] }
+    ],
+    "PreToolUse": [
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "phei", "args": ["hook"], "timeout": 10 }] }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "*",
+        "hooks": [{ "type": "command", "command": "phei", "args": ["hook", "--wait", "55m"], "timeout": 3600, "statusMessage": "phei" }]
+      }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "phei", "args": ["hook", "--wait", "55m"], "timeout": 3600, "statusMessage": "phei" }] }
+    ],
+    "SessionEnd": [
+      { "hooks": [{ "type": "command", "command": "phei", "args": ["hook"], "timeout": 5 }] }
+    ]
+  }
+}

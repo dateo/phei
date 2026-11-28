@@ -306,6 +306,18 @@ or, for a single local agent, use stdio:
 claude mcp add phei -- /path/to/phei serve --stdio -c /path/to/phei.yaml
 ```
 
+For Claude Code there is also a **plugin**: phei's MCP tools plus hooks that
+report every turn as a run, hand Claude your messages before each tool call,
+stop it when you say so, and, while you are away, ask you about permission
+prompts and let you continue a finished turn from your phone:
+
+```sh
+claude plugin marketplace add https://gitlab.autonubil.net/czeumer/phei.git
+claude plugin install phei@phei
+```
+
+See [docs/claude-code.md](docs/claude-code.md).
+
 ### Docker
 
 The image holds phei and every channel plugin, Matrix with encryption included.
@@ -364,6 +376,10 @@ check in. A message for a run also reaches the agent if it comes back in a new
 session (after a phei restart, say) and reports on that run. The API is
 `POST /api/messages` with `kind` (`stop`, `prompt`, `status`), `text`, and a
 `run_id` or a `session_id`.
+
+With the [Claude Code plugin](docs/claude-code.md), Claude doesn't have to call
+phei to hear from you: hooks hand it your messages before every tool call, turn
+tool calls away after a stop, and answer status requests for it.
 
 ### Usage
 
@@ -458,6 +474,7 @@ Early. Working:
 - persistence in bbolt, including timeouts, escalations and runs across restarts
 - OIDC login for the web inbox, and tokens users make and revoke themselves
 - the plugin host with hot reload and minisign signature checks, and the echo example
+- the Claude Code plugin (MCP plus hooks), tested with Claude Code 2.1.332
 - Teams and Outlook (`phei-driver-microsoft`), tested against a simulated Microsoft so far
 - Matrix (`phei-driver-matrix`), with optional end-to-end encryption, tested against a real Synapse
 - Rocket.Chat (`phei-driver-rocketchat`), tested against a simulated Rocket.Chat so far
