@@ -302,6 +302,30 @@ func TestBadInput(t *testing.T) {
 	}
 }
 
+// TestAgentName: the session is named after $PHEI_AGENT as `phei hook` sends
+// it, so several Claude Codes of one user can be told apart; without a name,
+// or with one that isn't a plain name, it is claude-code.
+func TestAgentName(t *testing.T) {
+	f := setup(t, settings.ModeMirror)
+	for sid, agent := range map[string]any{"a": "claude-2", "b": nil, "c": "bad name!", "d": strings.Repeat("x", 65)} {
+		l := map[string]any{}
+		if agent != nil {
+			l["agent"] = agent
+		}
+		f.event("SessionStart", map[string]any{"session_id": sid, "phei": l}, 0)
+	}
+	got := map[string]string{}
+	for _, s := range f.b.Sessions("alice") {
+		got[s.ID] = s.Agent
+	}
+	want := map[string]string{"cc-a": "claude-2", "cc-b": "claude-code", "cc-c": "claude-code", "cc-d": "claude-code"}
+	for id, a := range want {
+		if got[id] != a {
+			t.Fatalf("%s: agent %q, want %q (all: %v)", id, got[id], a, got)
+		}
+	}
+}
+
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

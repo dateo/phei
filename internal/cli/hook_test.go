@@ -61,3 +61,26 @@ func TestHookForwards(t *testing.T) {
 		t.Fatalf("down printed %q", out)
 	}
 }
+
+// TestHookSendsAgent: $PHEI_AGENT goes along as the agent's name.
+func TestHookSendsAgent(t *testing.T) {
+	var gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer srv.Close()
+	t.Setenv(envPluginURL, srv.URL)
+	t.Setenv(envPluginToken, "tok")
+	t.Setenv("PHEI_AGENT", "claude-2")
+	cmd := hookCmd()
+	cmd.SetOut(io.Discard)
+	cmd.SetIn(strings.NewReader(`{"session_id":"s","hook_event_name":"PreToolUse"}`))
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(gotBody, `"agent":"claude-2"`) {
+		t.Fatalf("body: %s", gotBody)
+	}
+}
