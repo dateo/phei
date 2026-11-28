@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -41,7 +42,40 @@ func teamCmd() *cobra.Command {
 		},
 	}
 	f.add(cmd)
-	cmd.AddCommand(workerCmd(), spawnCmd())
+	cmd.AddCommand(workerCmd(), spawnCmd(), leadCmd())
+	return cmd
+}
+
+func leadCmd() *cobra.Command {
+	var f clientFlags
+	var pin bool
+	cmd := &cobra.Command{
+		Use:   "lead TEAM SESSION",
+		Short: "Make an agent lead your team (`phei team` lists the session ids)",
+		Long: "Makes the agent session SESSION the leader of TEAM (its name or id). With --pin (the default),\n" +
+			"agents can't move the lead away from it, and phei hands it on only when that session ends; the\n" +
+			"old and the new leader are told. --pin=false sets an ordinary leader.",
+		Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			base, token, err := f.resolve(cmd)
+			if err != nil {
+				return err
+			}
+			var t teams.Team
+			body := map[string]any{"session_id": args[1], "pin": pin}
+			if err := apiCall(cmd.Context(), base, token, http.MethodPost, "/api/teams/"+url.PathEscape(args[0])+"/leader", body, &t); err != nil {
+				return err
+			}
+			state := ""
+			if t.Pinned != "" {
+				state = ", pinned"
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s now leads team %s%s\n", t.Leader(), t.Name, state)
+			return nil
+		},
+	}
+	f.add(cmd)
+	cmd.Flags().BoolVar(&pin, "pin", true, "keep agents from moving the lead away from it")
 	return cmd
 }
 
@@ -68,7 +102,11 @@ func printTeams(w io.Writer, views []teams.View) {
 			if p.Run != nil {
 				doing = p.Run.Title
 			}
-			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", p.Role, p.Label, p.Info.State, doing, strings.Join(pressure, ", "))
+			role := p.Role
+			if p.SessionID == v.Team.Pinned {
+				role += " (pinned)"
+			}
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", role, p.SessionID, p.Label, p.Info.State, doing, strings.Join(pressure, ", "))
 		}
 		_ = tw.Flush()
 		for _, t := range v.Tasks {

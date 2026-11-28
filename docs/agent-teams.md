@@ -125,6 +125,24 @@ The leader is the team's first agent. When its session ends or stays silent for
 told so. The leader can hand over (`team_membership lead` with a session id),
 and a member can take over a silent leader.
 
+**You can choose the leader yourself:**
+
+```sh
+phei team                          # the members, with their session ids
+phei team lead shop <session id>   # that agent now leads team shop
+```
+
+or `POST /api/teams/{team}/leader` with `{"session_id": "…"}`. The old and the
+new leader are told. Your choice is **pinned**:
+
+- agents can't move the lead away from it, neither by handing over nor by
+  taking over;
+- it keeps the lead while it's quiet;
+- only you change it, or its session ending, after which phei elects as usual
+  and the pin is gone.
+
+`--pin=false` (`"pin": false`) sets an ordinary leader instead.
+
 **Questions.** A subordinate's ordinary `ask_user` goes to the leader first, as a
 `from_agents` message of kind `question`. The leader:
 

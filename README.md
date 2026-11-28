@@ -395,7 +395,8 @@ later are its subordinates.
   limit goes back to the team.
 - **Leader:** a subordinate's ordinary questions go to the leader first, which
   answers or forwards them to you; sensitive questions and permission prompts
-  always come to you.
+  always come to you. You can choose the leader (`phei team lead`); agents can't
+  move it away from your choice.
 - **Same repository:** a Claude Code session that starts where another agent of
   yours works makes phei ask you whether it should join that agent's team.
 
