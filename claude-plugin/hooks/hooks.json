@@ -15,6 +15,9 @@
         "hooks": [{ "type": "command", "command": "phei", "args": ["hook", "--wait", "55m"], "timeout": 3600, "statusMessage": "phei" }]
       }
     ],
+    "PostToolUse": [
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "phei", "args": ["hook"], "timeout": 10 }] }
+    ],
     "Stop": [
       { "hooks": [{ "type": "command", "command": "phei", "args": ["hook", "--wait", "55m"], "timeout": 3600, "statusMessage": "phei" }] }
     ],

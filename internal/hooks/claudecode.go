@@ -51,6 +51,22 @@ type ccSession struct {
 	tools    int    // tool calls this turn
 	started  time.Time
 	activity string // what the last tool call did
+	// release ends the wait of a permission prompt asked through phei, once
+	// the session shows the terminal answered it.
+	release context.CancelFunc
+}
+
+// answeredElsewhere releases a permission prompt the session waits on: an
+// event that can only come after it (the tool ran, the turn stopped, a new
+// prompt) means the terminal answered.
+func (s *ccSession) answeredElsewhere() {
+	s.mu.Lock()
+	release := s.release
+	s.release = nil
+	s.mu.Unlock()
+	if release != nil {
+		release()
+	}
 }
 
 // NewClaudeCode returns the handler.
@@ -113,6 +129,9 @@ func (h *ClaudeCode) Handle(ctx context.Context, principal string, body []byte, 
 	sid := "cc-" + in.SessionID
 	if in.Event == "SessionEnd" {
 		h.mu.Lock()
+		if s := h.sessions[sid]; s != nil {
+			s.answeredElsewhere()
+		}
 		delete(h.sessions, sid)
 		h.mu.Unlock()
 		h.b.CloseSession(sid)
@@ -123,6 +142,10 @@ func (h *ClaudeCode) Handle(ctx context.Context, principal string, body []byte, 
 	}
 	s := h.session(sid)
 	h.observe(in, sid)
+	switch in.Event {
+	case "PostToolUse", "Stop", "UserPromptSubmit":
+		s.answeredElsewhere()
+	}
 	switch in.Event {
 	case "SessionStart":
 		return h.sessionStart(ctx, principal, sid, in), nil
@@ -301,25 +324,37 @@ func (h *ClaudeCode) permission(ctx context.Context, principal, sid string, s *c
 	s.mu.Lock()
 	run := s.run
 	s.mu.Unlock()
-	if h.mode(principal) != settings.ModePhei {
+	if h.mode(principal) == settings.ModeLocal {
 		if run != "" {
 			_, _ = h.b.Progress(ctx, sid, run, "Waiting for your permission at the terminal: "+what, "", 0)
 		}
 		return nil, nil
 	}
+	// Away, phei is the only way to answer; at the terminal (mirror) it asks
+	// too, so routes for high urgency can stay quiet.
+	urgency := "high"
+	if h.mode(principal) == settings.ModeMirror {
+		urgency = "normal"
+	}
 	q, err := h.b.Ask(ctx, sid, broker.AskRequest{
 		Prompt:    fmt.Sprintf("Claude Code wants to %s (in %s). Allow it?", what, filepath.Base(in.Cwd)),
 		Kind:      driver.KindConfirm,
 		Timeout:   wait,
-		Urgency:   "high",
+		Urgency:   urgency,
 		Sensitive: true, // commands and paths can hold secrets
 	})
 	if err != nil {
 		return nil, err
 	}
-	got, err := h.b.Await(ctx, sid, q.ID, wait)
+	waitCtx, release := context.WithCancel(ctx)
+	defer release()
+	s.mu.Lock()
+	s.release = release
+	s.mu.Unlock()
+	got, err := h.b.Await(waitCtx, sid, q.ID, wait)
 	if err != nil || got.Status != broker.StatusAnswered || got.Answer == nil {
-		// No answer: the terminal asks, as without phei.
+		// No answer, or answered at the terminal: withdraw the question; the
+		// terminal decides, as without phei.
 		_, _ = h.b.Cancel(context.WithoutCancel(ctx), sid, q.ID)
 		return nil, nil
 	}
