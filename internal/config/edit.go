@@ -141,8 +141,11 @@ func newConfig(user, hash string) string {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b)
 	return fmt.Sprintf(`# phei configuration; phei.example.yaml in the repository shows every option.
-listen: 127.0.0.1:7777
-public_url: http://127.0.0.1:7777
+# MCP, the web inbox and channel callbacks; on every interface, so agents in
+# containers and on other machines reach it. 127.0.0.1:7777 keeps it local.
+listen: ":7777"
+# How people (answer links) and channels reach phei; default: this host's name.
+# public_url: https://phei.example.org
 # Signs answer links and inbox logins.
 secret: %s
 # Open questions, runs and user tokens survive restarts here.

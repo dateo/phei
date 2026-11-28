@@ -1,9 +1,12 @@
 # phei configuration. See README.md.
 
 # MCP (/mcp), the web inbox and the drivers' inbound endpoints.
-listen: 127.0.0.1:7777
+# On every interface by default, so agents in containers and on other machines
+# reach it; 127.0.0.1:7777 keeps it to this machine.
+listen: ":7777"
 # How users and channel providers reach `listen`; answer links use it.
-public_url: http://127.0.0.1:7777
+# Default: http://<this host's name>:<port>, or http://<listen> for a host.
+public_url: https://phei.example.org
 # Signs answer links and inbox logins. Leave empty to get a random one per
 # start (links then die with the process).
 secret: change-me
