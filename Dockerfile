@@ -32,7 +32,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 set -eu
 export GOOS="$TARGETOS" GOARCH="$TARGETARCH"
 mkdir -p /out/plugins /out/data
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X gitlab.autonubil.net/czeumer/phei/internal/cli.Version=$VERSION" -o /out/phei .
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/dateo/phei/internal/cli.Version=$VERSION" -o /out/phei .
 for dir in cmd/phei-driver-*; do
 	name=$(basename "$dir")
 	[ "$name" = phei-driver-matrix ] && continue

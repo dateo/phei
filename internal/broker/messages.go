@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 // The back-channel: the human sends an agent session a message, and the

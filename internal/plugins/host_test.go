@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 
 	"bytes"
-	"gitlab.autonubil.net/czeumer/phei/internal/config"
+	"github.com/dateo/phei/internal/config"
 	"log/slog"
 	"strings"
 	"testing"

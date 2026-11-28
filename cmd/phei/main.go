@@ -2,6 +2,6 @@
 // expect it under cmd/.
 package main
 
-import "gitlab.autonubil.net/czeumer/phei/internal/cli"
+import "github.com/dateo/phei/internal/cli"
 
 func main() { cli.Main() }

@@ -17,7 +17,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 const (

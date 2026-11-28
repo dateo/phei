@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/teams"
+	"github.com/dateo/phei/internal/teams"
 )
 
 // SetTeams wires agent teams and the worker API.

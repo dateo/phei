@@ -3,8 +3,8 @@
 package main
 
 import (
-	"gitlab.autonubil.net/czeumer/phei/drivers/mail"
-	"gitlab.autonubil.net/czeumer/phei/pkg/sdk"
+	"github.com/dateo/phei/drivers/mail"
+	"github.com/dateo/phei/pkg/sdk"
 )
 
 func main() { sdk.Serve(&mail.Driver{}) }

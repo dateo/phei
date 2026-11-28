@@ -49,7 +49,7 @@ To make a token, let the image print one with its hash, and put the hash under
 the user's `token_sha256`:
 
 ```sh
-docker run --rm ghcr.io/<owner>/phei token --print
+docker run --rm ghcr.io/dateo/phei token --print
 ```
 
 Keep the token for your agents and the web inbox; phei stores only the hash.
@@ -67,7 +67,7 @@ docker run -d --name phei --restart unless-stopped -p 7777:7777 \
   -v ./phei.yaml:/etc/phei/phei.yaml:ro \
   -v phei-data:/var/lib/phei \
   --env-file ./secrets.env \
-  ghcr.io/<owner>/phei:latest
+  ghcr.io/dateo/phei:latest
 ```
 
 or with Compose:
@@ -75,7 +75,7 @@ or with Compose:
 ```yaml
 services:
   phei:
-    image: ghcr.io/<owner>/phei:latest
+    image: ghcr.io/dateo/phei:latest
     restart: unless-stopped
     ports: ["7777:7777"]
     env_file: secrets.env
@@ -122,5 +122,5 @@ needs no emulation. The Matrix plugin needs cgo (SQLite for its encryption
 keys); for another architecture the build installs that architecture's gcc.
 
 On GitHub, `.github/workflows/ci.yml` builds the image once `go vet` and the
-tests pass, and pushes it to `ghcr.io/<owner>/<repo>` for `main` and version
+tests pass, and pushes it to `ghcr.io/dateo/phei` for `main` and version
 tags.

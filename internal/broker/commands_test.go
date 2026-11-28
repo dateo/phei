@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 // TestCommandsFromAChannel: a person can stop, prompt or ask the agent

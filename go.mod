@@ -1,4 +1,4 @@
-module gitlab.autonubil.net/czeumer/phei
+module github.com/dateo/phei
 
 go 1.26.3
 

@@ -2,7 +2,7 @@ name: CI
 
 # go vet and go test on every push and pull request; then the Docker image
 # for linux/amd64 and linux/arm64. The image is pushed to
-# ghcr.io/<owner>/<repo> for main (tag "main") and for version tags
+# ghcr.io/dateo/phei for main (tag "main") and for version tags
 # (v1.2.3 → 1.2.3, 1.2, latest), only after the tests passed. Pull requests
 # build it without pushing.
 on:

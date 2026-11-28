@@ -15,11 +15,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/broker"
-	"gitlab.autonubil.net/czeumer/phei/internal/settings"
-	"gitlab.autonubil.net/czeumer/phei/internal/teams"
-	"gitlab.autonubil.net/czeumer/phei/internal/usage"
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/internal/broker"
+	"github.com/dateo/phei/internal/settings"
+	"github.com/dateo/phei/internal/teams"
+	"github.com/dateo/phei/internal/usage"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 const sharedInstructions = `phei reaches the human you work for, wherever they are (web inbox, terminal, chat, mail).

@@ -6,7 +6,7 @@ import (
 	"html"
 	"strings"
 
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 // msg is a message in both of Matrix's forms: body is plain text (what

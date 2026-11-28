@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"os"
 
-	"gitlab.autonubil.net/czeumer/phei/drivers/microsoft"
-	"gitlab.autonubil.net/czeumer/phei/pkg/sdk"
+	"github.com/dateo/phei/drivers/microsoft"
+	"github.com/dateo/phei/pkg/sdk"
 )
 
 func main() {

@@ -9,12 +9,12 @@ import (
 
 	"go.etcd.io/bbolt"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/broker"
-	"gitlab.autonubil.net/czeumer/phei/internal/mcpserver"
-	"gitlab.autonubil.net/czeumer/phei/internal/settings"
-	"gitlab.autonubil.net/czeumer/phei/internal/teams"
-	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
-	"gitlab.autonubil.net/czeumer/phei/internal/usage"
+	"github.com/dateo/phei/internal/broker"
+	"github.com/dateo/phei/internal/mcpserver"
+	"github.com/dateo/phei/internal/settings"
+	"github.com/dateo/phei/internal/teams"
+	"github.com/dateo/phei/internal/tokens"
+	"github.com/dateo/phei/internal/usage"
 )
 
 // schemaVersion is bumped when records change incompatibly.

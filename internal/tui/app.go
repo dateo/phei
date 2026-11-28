@@ -17,7 +17,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/broker"
+	"github.com/dateo/phei/internal/broker"
 )
 
 // Run opens the TUI against the server at baseURL until the user quits.

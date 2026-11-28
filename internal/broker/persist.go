@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/config"
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/internal/config"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 // Store keeps runs and questions across restarts. Sessions are not kept:

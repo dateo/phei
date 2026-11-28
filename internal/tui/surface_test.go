@@ -8,8 +8,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/broker"
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/internal/broker"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 // harness drives a rendered surface with keys, the way the TUI does.

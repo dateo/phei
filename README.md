@@ -205,8 +205,8 @@ package main
 import (
 	"context"
 
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
-	"gitlab.autonubil.net/czeumer/phei/pkg/sdk"
+	"github.com/dateo/phei/pkg/driver"
+	"github.com/dateo/phei/pkg/sdk"
 )
 
 type myDriver struct{ driver.Base }
@@ -278,7 +278,7 @@ startup.
 ## Quick start
 
 ```sh
-go install gitlab.autonubil.net/czeumer/phei@latest   # or, in a checkout: go build .
+go install github.com/dateo/phei@latest   # or, in a checkout: go build .
 phei token        # writes phei.yaml with you as its user, and your token to .env
 phei serve
 phei tui          # in another terminal; reads the token from .env
@@ -319,7 +319,7 @@ stop it when you say so, and, while you are away, ask you about permission
 prompts and let you continue a finished turn from your phone:
 
 ```sh
-claude plugin marketplace add https://gitlab.autonubil.net/czeumer/phei.git
+claude plugin marketplace add https://github.com/dateo/phei.git
 claude plugin install phei@phei
 ```
 
@@ -334,7 +334,7 @@ Mount a config at `/etc/phei/phei.yaml` and a volume for state at
 ```sh
 docker run -d --name phei -p 7777:7777 \
   -v ./phei.yaml:/etc/phei/phei.yaml:ro -v phei-data:/var/lib/phei \
-  --env-file secrets.env ghcr.io/<owner>/phei:latest
+  --env-file secrets.env ghcr.io/dateo/phei:latest
 ```
 
 [docs/docker.md](docs/docker.md) has the config paths, a Compose file and how
@@ -487,7 +487,7 @@ docker build -t phei .   # the image; see docs/docker.md
 On GitHub, `.github/workflows/ci.yml` runs gofmt, `go vet` and the tests with
 the race detector (Matrix included, against a throwaway Synapse) on every push
 and pull request. When they pass, it builds the image for amd64 and arm64 and
-pushes it to `ghcr.io/<owner>/<repo>`: for `main` as tag `main`, and for
+pushes it to `ghcr.io/dateo/phei`: for `main` as tag `main`, and for
 version tags (`v1.2.3` becomes `1.2.3`, `1.2` and `latest`). Pull requests
 build the image without pushing.
 

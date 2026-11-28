@@ -20,7 +20,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/teams"
+	"github.com/dateo/phei/internal/teams"
 )
 
 func teamCmd() *cobra.Command {

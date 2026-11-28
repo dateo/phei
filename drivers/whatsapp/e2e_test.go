@@ -16,11 +16,11 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/broker"
-	"gitlab.autonubil.net/czeumer/phei/internal/config"
-	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
-	"gitlab.autonubil.net/czeumer/phei/internal/web"
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/internal/broker"
+	"github.com/dateo/phei/internal/config"
+	"github.com/dateo/phei/internal/plugins"
+	"github.com/dateo/phei/internal/web"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 // TestThroughPhei runs the real plugin binary under phei: questions go out
@@ -31,7 +31,7 @@ func TestThroughPhei(t *testing.T) {
 		t.Skip("builds the plugin")
 	}
 	dir := t.TempDir()
-	build := exec.Command("go", "build", "-o", filepath.Join(dir, "phei-driver-whatsapp"), "gitlab.autonubil.net/czeumer/phei/cmd/phei-driver-whatsapp")
+	build := exec.Command("go", "build", "-o", filepath.Join(dir, "phei-driver-whatsapp"), "github.com/dateo/phei/cmd/phei-driver-whatsapp")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}

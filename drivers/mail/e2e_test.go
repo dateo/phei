@@ -15,10 +15,10 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/broker"
-	"gitlab.autonubil.net/czeumer/phei/internal/config"
-	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/internal/broker"
+	"github.com/dateo/phei/internal/config"
+	"github.com/dateo/phei/internal/plugins"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 type syncBuffer struct {
@@ -57,7 +57,7 @@ func TestThroughPhei(t *testing.T) {
 		t.Skip("builds the plugin")
 	}
 	dir := t.TempDir()
-	build := exec.Command("go", "build", "-o", filepath.Join(dir, "phei-driver-mail"), "gitlab.autonubil.net/czeumer/phei/cmd/phei-driver-mail")
+	build := exec.Command("go", "build", "-o", filepath.Join(dir, "phei-driver-mail"), "github.com/dateo/phei/cmd/phei-driver-mail")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}

@@ -7,8 +7,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/broker"
-	"gitlab.autonubil.net/czeumer/phei/internal/teams"
+	"github.com/dateo/phei/internal/broker"
+	"github.com/dateo/phei/internal/teams"
 )
 
 // teamInstructions is what agents learn about teams when phei has them.
