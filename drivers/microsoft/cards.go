@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 // Adaptive Cards 1.4 is what Universal Actions need and what both Teams and

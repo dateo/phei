@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 const alice = "+4915111111111"

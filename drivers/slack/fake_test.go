@@ -15,7 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 const (

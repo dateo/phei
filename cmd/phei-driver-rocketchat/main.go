@@ -3,8 +3,8 @@
 package main
 
 import (
-	"gitlab.autonubil.net/czeumer/phei/drivers/rocketchat"
-	"gitlab.autonubil.net/czeumer/phei/pkg/sdk"
+	"github.com/dateo/phei/drivers/rocketchat"
+	"github.com/dateo/phei/pkg/sdk"
 )
 
 func main() { sdk.Serve(&rocketchat.Driver{}) }

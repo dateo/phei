@@ -24,7 +24,7 @@ import (
 	"sync"
 	"time"
 
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 // Config is the drivers.signal section of phei's config.

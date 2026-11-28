@@ -43,7 +43,7 @@ func run() error {
 	}
 	req := &pluginpb.CodeGeneratorRequest{
 		FileToGenerate: files,
-		Parameter:      proto.String("module=gitlab.autonubil.net/czeumer/phei"),
+		Parameter:      proto.String("module=github.com/dateo/phei"),
 		ProtoFile:      protos,
 	}
 	for _, gen := range []string{"protoc-gen-go", "protoc-gen-go-grpc"} {

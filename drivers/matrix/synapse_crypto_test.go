@@ -15,8 +15,8 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/broker"
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/internal/broker"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 // newCryptoPerson is someone whose client encrypts, like Element.

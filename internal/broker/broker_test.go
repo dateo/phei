@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/config"
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/internal/config"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 // recorder is a driver that remembers what it was sent.

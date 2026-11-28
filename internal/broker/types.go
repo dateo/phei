@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"time"
 
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 var (

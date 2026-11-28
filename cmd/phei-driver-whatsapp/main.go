@@ -3,8 +3,8 @@
 package main
 
 import (
-	"gitlab.autonubil.net/czeumer/phei/drivers/whatsapp"
-	"gitlab.autonubil.net/czeumer/phei/pkg/sdk"
+	"github.com/dateo/phei/drivers/whatsapp"
+	"github.com/dateo/phei/pkg/sdk"
 )
 
 func main() { sdk.Serve(&whatsapp.Driver{}) }

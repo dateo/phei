@@ -14,12 +14,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/config"
-	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
-	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
-	"gitlab.autonubil.net/czeumer/phei/internal/usage"
-	"gitlab.autonubil.net/czeumer/phei/internal/web"
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/internal/config"
+	"github.com/dateo/phei/internal/plugins"
+	"github.com/dateo/phei/internal/tokens"
+	"github.com/dateo/phei/internal/usage"
+	"github.com/dateo/phei/internal/web"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 const transcript = `{"type":"user","timestamp":"2026-11-27T10:00:00Z"}

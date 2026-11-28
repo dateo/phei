@@ -2,7 +2,7 @@
   "name": "phei",
   "version": "0.1.0",
   "description": "Reach the human you work for through phei: progress, questions and their messages in chat, mail or the web inbox. Adds phei's MCP tools and hooks that report each turn, pass on the human's messages, stop when asked, and, while they are away, answer permission prompts and continue from their phone.",
-  "homepage": "https://gitlab.autonubil.net/czeumer/phei",
+  "homepage": "https://github.com/dateo/phei",
   "license": "Apache-2.0",
   "userConfig": {
     "url": {

@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/broker"
-	"gitlab.autonubil.net/czeumer/phei/internal/config"
-	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/internal/broker"
+	"github.com/dateo/phei/internal/config"
+	"github.com/dateo/phei/internal/plugins"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 // TestThroughPhei runs the real plugin binary under phei's plugin host:
@@ -26,7 +26,7 @@ func TestThroughPhei(t *testing.T) {
 	}
 	f := newFake(t)
 	dir := t.TempDir()
-	build := exec.Command("go", "build", "-o", filepath.Join(dir, "phei-driver-slack"), "gitlab.autonubil.net/czeumer/phei/cmd/phei-driver-slack")
+	build := exec.Command("go", "build", "-o", filepath.Join(dir, "phei-driver-slack"), "github.com/dateo/phei/cmd/phei-driver-slack")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}

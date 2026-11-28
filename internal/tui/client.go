@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/broker"
+	"github.com/dateo/phei/internal/broker"
 )
 
 // ErrUnauthorized means the server does not accept the token.

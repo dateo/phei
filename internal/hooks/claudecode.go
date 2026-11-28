@@ -19,10 +19,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/broker"
-	"gitlab.autonubil.net/czeumer/phei/internal/settings"
-	"gitlab.autonubil.net/czeumer/phei/internal/teams"
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/internal/broker"
+	"github.com/dateo/phei/internal/settings"
+	"github.com/dateo/phei/internal/teams"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 // ClaudeCode handles Claude Code's hook events, posted as they come (see

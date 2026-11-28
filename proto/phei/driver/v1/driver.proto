@@ -5,7 +5,7 @@ syntax = "proto3";
 // questions, delivery refs), so a driver can be reloaded at any time.
 package phei.driver.v1;
 
-option go_package = "gitlab.autonubil.net/czeumer/phei/pkg/driverpb";
+option go_package = "github.com/dateo/phei/pkg/driverpb";
 
 service Driver {
   // Describe names the driver and states what it can do.

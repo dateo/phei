@@ -21,8 +21,8 @@ import (
 	"sync"
 	"time"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/broker"
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/internal/broker"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 // Roles in a team.

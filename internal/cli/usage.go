@@ -17,7 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/usage"
+	"github.com/dateo/phei/internal/usage"
 )
 
 func usageCmd() *cobra.Command {

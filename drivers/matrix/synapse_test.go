@@ -23,10 +23,10 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/broker"
-	"gitlab.autonubil.net/czeumer/phei/internal/config"
-	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/internal/broker"
+	"github.com/dateo/phei/internal/config"
+	"github.com/dateo/phei/internal/plugins"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 // The tests in this file and synapse_crypto_test.go run against a real
@@ -275,7 +275,7 @@ func startPhei(t *testing.T, tags string, drv map[string]any, alice id.UserID) (
 	if tags != "" {
 		args = append(args, "-tags", tags)
 	}
-	args = append(args, "-o", filepath.Join(dir, "phei-driver-matrix"), "gitlab.autonubil.net/czeumer/phei/cmd/phei-driver-matrix")
+	args = append(args, "-o", filepath.Join(dir, "phei-driver-matrix"), "github.com/dateo/phei/cmd/phei-driver-matrix")
 	if out, err := exec.Command("go", args...).CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}

@@ -22,25 +22,25 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/broker"
-	"gitlab.autonubil.net/czeumer/phei/internal/config"
-	"gitlab.autonubil.net/czeumer/phei/internal/drivers"
-	"gitlab.autonubil.net/czeumer/phei/internal/hooks"
-	"gitlab.autonubil.net/czeumer/phei/internal/mcpserver"
-	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
-	"gitlab.autonubil.net/czeumer/phei/internal/settings"
-	"gitlab.autonubil.net/czeumer/phei/internal/store"
-	"gitlab.autonubil.net/czeumer/phei/internal/teams"
-	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
-	"gitlab.autonubil.net/czeumer/phei/internal/tui"
-	"gitlab.autonubil.net/czeumer/phei/internal/usage"
-	"gitlab.autonubil.net/czeumer/phei/internal/web"
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/internal/broker"
+	"github.com/dateo/phei/internal/config"
+	"github.com/dateo/phei/internal/drivers"
+	"github.com/dateo/phei/internal/hooks"
+	"github.com/dateo/phei/internal/mcpserver"
+	"github.com/dateo/phei/internal/plugins"
+	"github.com/dateo/phei/internal/settings"
+	"github.com/dateo/phei/internal/store"
+	"github.com/dateo/phei/internal/teams"
+	"github.com/dateo/phei/internal/tokens"
+	"github.com/dateo/phei/internal/tui"
+	"github.com/dateo/phei/internal/usage"
+	"github.com/dateo/phei/internal/web"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 // Version is set at build time:
 //
-//	go build -ldflags "-X gitlab.autonubil.net/czeumer/phei/internal/cli.Version=1.2.3"
+//	go build -ldflags "-X github.com/dateo/phei/internal/cli.Version=1.2.3"
 var Version = "dev"
 
 // Main runs the phei command with os.Args and exits on failure.

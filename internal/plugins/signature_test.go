@@ -18,7 +18,7 @@ import (
 
 	"golang.org/x/crypto/blake2b"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/config"
+	"github.com/dateo/phei/internal/config"
 )
 
 // Made with aead.dev/minisign, an implementation of its own: a legacy
@@ -113,7 +113,7 @@ func echoPlugin(t *testing.T) []byte {
 			return
 		}
 		defer os.RemoveAll(dir)
-		out, err := exec.Command("go", "build", "-o", filepath.Join(dir, "echo"), "gitlab.autonubil.net/czeumer/phei/examples/phei-driver-echo").CombinedOutput()
+		out, err := exec.Command("go", "build", "-o", filepath.Join(dir, "echo"), "github.com/dateo/phei/examples/phei-driver-echo").CombinedOutput()
 		if err != nil {
 			echoErr = fmt.Errorf("%v\n%s", err, out)
 			return

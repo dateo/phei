@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/broker"
-	"gitlab.autonubil.net/czeumer/phei/internal/config"
-	"gitlab.autonubil.net/czeumer/phei/internal/drivers"
-	"gitlab.autonubil.net/czeumer/phei/internal/plugins"
-	"gitlab.autonubil.net/czeumer/phei/internal/settings"
-	"gitlab.autonubil.net/czeumer/phei/internal/teams"
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/internal/broker"
+	"github.com/dateo/phei/internal/config"
+	"github.com/dateo/phei/internal/drivers"
+	"github.com/dateo/phei/internal/plugins"
+	"github.com/dateo/phei/internal/settings"
+	"github.com/dateo/phei/internal/teams"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 // fixture is phei with one user, alice, reached through the inbox.

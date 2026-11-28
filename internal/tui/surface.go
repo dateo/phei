@@ -9,8 +9,8 @@ import (
 	"github.com/tmc/a2ui"
 	b "github.com/tmc/a2ui/a2uibuild"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/broker"
-	"gitlab.autonubil.net/czeumer/phei/pkg/driver"
+	"github.com/dateo/phei/internal/broker"
+	"github.com/dateo/phei/pkg/driver"
 )
 
 // Every question is shown as an A2UI surface: phei builds one for the plain

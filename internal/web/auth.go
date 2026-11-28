@@ -17,8 +17,8 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 
-	"gitlab.autonubil.net/czeumer/phei/internal/config"
-	"gitlab.autonubil.net/czeumer/phei/internal/tokens"
+	"github.com/dateo/phei/internal/config"
+	"github.com/dateo/phei/internal/tokens"
 )
 
 // authOptions tells the login page how one can log in.

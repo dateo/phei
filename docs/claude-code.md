@@ -54,13 +54,13 @@ the run.
 1. **`phei` on your `PATH`**: the hooks run `phei hook`.
 
    ```sh
-   go install gitlab.autonubil.net/czeumer/phei@latest
+   go install github.com/dateo/phei@latest
    ```
 
 2. **The plugin**, from this repository's marketplace:
 
    ```sh
-   claude plugin marketplace add https://gitlab.autonubil.net/czeumer/phei.git
+   claude plugin marketplace add https://github.com/dateo/phei.git
    claude plugin install phei@phei
    ```
 
