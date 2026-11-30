@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,17 +16,30 @@ import (
 	"github.com/dateo/phei/internal/broker"
 	"github.com/dateo/phei/internal/config"
 	"github.com/dateo/phei/internal/drivers"
+	"github.com/dateo/phei/internal/hooks"
 	"github.com/dateo/phei/internal/mcpserver"
 	"github.com/dateo/phei/internal/plugins"
+	"github.com/dateo/phei/internal/settings"
 	"github.com/dateo/phei/internal/teams"
 	"github.com/dateo/phei/pkg/driver"
 )
 
 // startTeams runs phei with agent teams, as `phei serve` wires them.
 func startTeams(t *testing.T) *httptest.Server {
+	return startTeamsWith(t, nil)
+}
+
+// startTeamsWith is startTeams with alice's admin tokens (admin_sha256).
+func startTeamsWith(t *testing.T, admin []string) *httptest.Server {
+	t.Helper()
+	srv, _ := startTeamsManager(t, admin)
+	return srv
+}
+
+func startTeamsManager(t *testing.T, admin []string) (*httptest.Server, *teams.Manager) {
 	t.Helper()
 	cfg := &config.Config{Secret: "test", Defaults: config.Defaults{AskTimeout: time.Hour, ProgressInterval: time.Millisecond},
-		Users: []config.User{{ID: "alice", TokenSHA256: []string{hash("tok-alice")}, Routes: []config.Route{{Driver: "inbox"}}}}}
+		Users: []config.User{{ID: "alice", TokenSHA256: []string{hash("tok-alice")}, AdminSHA256: admin, Routes: []config.Route{{Driver: "inbox"}}}}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	var b *broker.Broker
 	host := plugins.New(cfg, log, func(ctx context.Context, name string, a driver.Answer) driver.AnswerResult {
@@ -39,11 +53,15 @@ func startTeams(t *testing.T) *httptest.Server {
 	tm, _ := teams.New(b, nil, log)
 	b.OnSessionClose(tm.SessionClosed)
 	ws.SetTeams(tm)
+	set, _ := settings.New(nil)
+	cc := hooks.NewClaudeCode(b, set, log) // as phei serve wires them
+	cc.SetTeams(tm)
+	ws.SetHooks(cc)
 	ms := mcpserver.New(b, "test", "", nil)
 	ms.SetTeams(tm)
 	srv := httptest.NewServer(ws.Handler(func(*http.Request) *mcp.Server { return ms.MCP() }))
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, tm
 }
 
 // TestTeamOverMCP: two agents form a team; the subordinate's question
@@ -155,4 +173,212 @@ func TestUserSetsTheLeader(t *testing.T) {
 	if err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "only they can change that") {
 		t.Fatalf("an agent took the pinned lead: %v %+v", err, res)
 	}
+}
+
+// TestTeamAPI: the user (admin token) makes, edits and deletes standing
+// teams and moves sessions in and out; agents' tokens may only read; a
+// session started for the team ($PHEI_TEAM) of a member agent joins it.
+func TestTeamAPI(t *testing.T) {
+	srv := startTeamsWith(t, []string{hash("tok-admin")})
+	code, team := api(t, http.MethodPost, srv.URL+"/api/teams", "tok-admin",
+		map[string]any{"name": "shop", "agents": []string{"claude-2", "claude-3"}, "leaderAgent": "claude-3"})
+	if code != http.StatusCreated || team["id"] == nil {
+		t.Fatalf("create: %d %v", code, team)
+	}
+	id := team["id"].(string)
+	if code, _ := api(t, http.MethodPost, srv.URL+"/api/teams", "tok-alice", map[string]any{"name": "x", "agents": []string{"claude-2"}}); code != http.StatusForbidden {
+		t.Fatalf("agent token created a team: %d", code)
+	}
+	if code, _ := api(t, http.MethodPost, srv.URL+"/api/teams", "tok-admin", map[string]any{"name": "shop", "agents": []string{"claude-9"}}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("taken name: %d", code)
+	}
+
+	// A session of claude-2 started for the team joins it.
+	hook := func(sid, agent string) {
+		body := map[string]any{"session_id": sid, "hook_event_name": "SessionStart", "cwd": "/w",
+			"phei": map[string]any{"agent": agent, "team": id, "proc": "box:" + sid}}
+		if code, out := api(t, http.MethodPost, srv.URL+"/api/hooks/claude-code", "tok-alice", body); code != http.StatusOK {
+			t.Fatalf("hook: %d %v", code, out)
+		}
+	}
+	hook("s2", "claude-2")
+	members := func() []string {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/teams", nil)
+		req.Header.Set("Authorization", "Bearer tok-alice") // agents may read
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var views []struct {
+			Team struct {
+				ID      string
+				Members []struct{ SessionID string }
+			}
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&views)
+		var out []string
+		for _, v := range views {
+			if v.Team.ID == id {
+				for _, m := range v.Team.Members {
+					out = append(out, m.SessionID)
+				}
+			}
+		}
+		return out
+	}
+	if got := members(); len(got) != 1 || got[0] != "cc-s2" {
+		t.Fatalf("members after the hook: %v", got)
+	}
+	// A session of claude-5 cannot be added; claude-3's can, and taken out.
+	hookAlone := func(sid, agent string) {
+		body := map[string]any{"session_id": sid, "hook_event_name": "SessionStart", "cwd": "/w", "phei": map[string]any{"agent": agent}}
+		api(t, http.MethodPost, srv.URL+"/api/hooks/claude-code", "tok-alice", body)
+	}
+	hookAlone("s5", "claude-5")
+	hookAlone("s3", "claude-3")
+	if code, _ := api(t, http.MethodPost, srv.URL+"/api/teams/"+id+"/members", "tok-admin", map[string]any{"session_id": "cc-s5"}); code != http.StatusForbidden {
+		t.Fatalf("non-member agent added: %d", code)
+	}
+	if code, _ := api(t, http.MethodPost, srv.URL+"/api/teams/"+id+"/members", "tok-admin", map[string]any{"session_id": "cc-s3"}); code != http.StatusOK {
+		t.Fatalf("add: %d", code)
+	}
+	if code, _ := api(t, http.MethodDelete, srv.URL+"/api/teams/"+id+"/members/cc-s3", "tok-admin", nil); code != http.StatusNoContent {
+		t.Fatalf("remove: %d", code)
+	}
+	if code, got := api(t, http.MethodPatch, srv.URL+"/api/teams/"+id, "tok-admin", map[string]any{"name": "store"}); code != http.StatusOK || got["name"] != "store" {
+		t.Fatalf("rename: %d %v", code, got)
+	}
+	if code, _ := api(t, http.MethodDelete, srv.URL+"/api/teams/"+id, "tok-alice", nil); code != http.StatusForbidden {
+		t.Fatalf("agent token deleted: %d", code)
+	}
+	if code, _ := api(t, http.MethodDelete, srv.URL+"/api/teams/"+id, "tok-admin", nil); code != http.StatusNoContent {
+		t.Fatalf("delete: %d", code)
+	}
+	if got := members(); len(got) != 0 {
+		t.Fatalf("after delete: %v", got)
+	}
+}
+
+// TestTeamSpawnPolicyAPI: only the user (admin token) sets how a team's
+// leader may start sessions.
+func TestTeamSpawnPolicyAPI(t *testing.T) {
+	srv := startTeamsWith(t, []string{hash("tok-admin")})
+	_, team := api(t, http.MethodPost, srv.URL+"/api/teams", "tok-admin",
+		map[string]any{"name": "shop", "agents": []string{"claude-2"}})
+	url := srv.URL + "/api/teams/" + team["id"].(string)
+	if code, _ := api(t, http.MethodPatch, url, "tok-alice", map[string]any{"spawn": map[string]any{"mode": "free", "max": 5}}); code != http.StatusForbidden {
+		t.Fatalf("agent token changed the spawn policy: %d", code)
+	}
+	code, got := api(t, http.MethodPatch, url, "tok-admin", map[string]any{"spawn": map[string]any{"mode": "free", "max": 5}})
+	spawn, _ := got["spawn"].(map[string]any)
+	if code != http.StatusOK || spawn["mode"] != "free" || spawn["max"] != float64(5) {
+		t.Fatalf("patch: %d %v", code, got)
+	}
+	if code, _ := api(t, http.MethodPatch, url, "tok-admin", map[string]any{"spawn": map[string]any{"mode": "free", "max": 0}}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("max 0: %d", code)
+	}
+}
+
+type headers struct {
+	h  map[string]string
+	rt http.RoundTripper
+}
+
+func (h headers) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	for k, v := range h.h {
+		r.Header.Set(k, v)
+	}
+	return h.rt.RoundTrip(r)
+}
+
+// TestTeamSpawnOverMCP: a Claude Code session started for a standing team
+// leads it through its hooks; its MCP connection names the same Claude
+// process (X-Phei-Proc, from phei mcp-headers), so team_spawn acts as the
+// leader. The user approves, and phei asks the spawner to start the session.
+func TestTeamSpawnOverMCP(t *testing.T) {
+	srv, tm := startTeamsManager(t, []string{hash("tok-admin")})
+	type call struct {
+		auth string
+		req  teams.SpawnRequest
+	}
+	got := make(chan call, 1)
+	spawner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var c call
+		c.auth = r.Header.Get("Authorization")
+		_ = json.NewDecoder(r.Body).Decode(&c.req)
+		got <- c
+	}))
+	t.Cleanup(spawner.Close)
+	tm.Spawner = teams.HTTPSpawner(spawner.URL, "spawn-tok", nil)
+
+	_, team := api(t, http.MethodPost, srv.URL+"/api/teams", "tok-admin",
+		map[string]any{"name": "shop", "agents": []string{"claude-1", "claude-2"}, "leaderAgent": "claude-1"})
+	body := map[string]any{"session_id": "l1", "hook_event_name": "SessionStart", "cwd": "/src/shop",
+		"phei": map[string]any{"agent": "claude-1", "team": team["id"], "proc": "box:100", "repo": "git@x:shop.git", "git_root": "/src/shop"}}
+	if code, out := api(t, http.MethodPost, srv.URL+"/api/hooks/claude-code", "tok-alice", body); code != http.StatusOK {
+		t.Fatalf("hook: %d %v", code, out)
+	}
+
+	c := mcp.NewClient(&mcp.Implementation{Name: "claude-code", Version: "1"}, nil)
+	lead, err := c.Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp",
+		HTTPClient: &http.Client{Transport: headers{map[string]string{"X-Phei-Proc": "box:100", "X-Phei-Agent": "claude-1"}, bearer{"tok-alice"}}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lead.Close() })
+	if st := callTool(t, lead, "team_status", nil); st["in_team"] != true {
+		t.Fatalf("the MCP connection is not in the hook session's team: %v", st)
+	}
+	out := callTool(t, lead, "team_spawn", map[string]any{"agent": "claude-2", "title": "Fix the tests", "instructions": "Make go test pass."})
+	task, _ := out["task"].(map[string]any)
+	if task["status"] != teams.TaskApproval {
+		t.Fatalf("spawn: %v", out)
+	}
+
+	var qid string
+	for deadline := time.Now().Add(2 * time.Second); qid == "" && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		_, inbox := api(t, http.MethodGet, srv.URL+"/api/inbox", "tok-admin", nil)
+		qs, _ := inbox["questions"].([]any)
+		for _, q := range qs {
+			if q := q.(map[string]any); strings.Contains(q["prompt"].(string), "Fix the tests") {
+				qid = q["id"].(string)
+			}
+		}
+	}
+	if qid == "" {
+		t.Fatal("no approval in the inbox")
+	}
+	// Review fix: the approval is the human's; an agent's token cannot answer it.
+	if code, _ := api(t, http.MethodPost, srv.URL+"/api/questions/"+qid+"/answer", "tok-alice", map[string]any{"value": true}); code != http.StatusForbidden {
+		t.Fatalf("an agent's token answered the approval: %d", code)
+	}
+	if code, out := api(t, http.MethodPost, srv.URL+"/api/questions/"+qid+"/answer", "tok-admin", map[string]any{"value": true}); code != http.StatusOK {
+		t.Fatalf("answer: %d %v", code, out)
+	}
+	select {
+	case c := <-got:
+		if c.auth != "Bearer spawn-tok" || c.req.Agent != "claude-2" || c.req.Team != team["id"] || c.req.Task != task["id"] || c.req.Root != "/src/shop" {
+			t.Fatalf("spawner got %+v", c)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the spawner was not called")
+	}
+}
+
+// callTool is call, but returns an error result's text as {"error": text}.
+func callTool(t *testing.T, cs *mcp.ClientSession, tool string, args map[string]any) map[string]any {
+	t.Helper()
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		return map[string]any{"error": res.Content[0].(*mcp.TextContent).Text}
+	}
+	b, _ := json.Marshal(res.StructuredContent)
+	var out map[string]any
+	_ = json.Unmarshal(b, &out)
+	return out
 }

@@ -48,6 +48,17 @@ type Config struct {
 	OIDC    *OIDC          `yaml:"oidc"`
 	Users   []User         `yaml:"users"`
 	Drivers map[string]any `yaml:"drivers"`
+	// Spawner, if set, starts interactive sessions for team leaders
+	// (team_spawn); without it phei cannot start sessions.
+	Spawner *Spawner `yaml:"spawner"`
+}
+
+// Spawner is the service that starts a session on an agent: phei POSTs
+// {agent, team, task, prompt, root} to URL with the token as bearer.
+type Spawner struct {
+	URL      string `yaml:"url"`
+	TokenEnv string `yaml:"token_env"`
+	Token    string `yaml:"-"`
 }
 
 // OIDC is an OpenID Connect provider for the web inbox. Its redirect URI
@@ -85,6 +96,12 @@ type User struct {
 	// (`phei token` makes one). Users can also make their own in the web
 	// inbox.
 	TokenSHA256 []string `yaml:"token_sha256"`
+	// AdminSHA256 are hashes of tokens that may also change the user's
+	// teams (create, edit, delete, add or remove sessions, choose leaders),
+	// e.g. the token of a UI that acts for the user. Once set, the tokens in
+	// token_sha256 (agents') may only read teams; without it, every token
+	// of the user may change them.
+	AdminSHA256 []string `yaml:"admin_sha256"`
 	// OIDC is the user's value of oidc.claim (e.g. their mail address);
 	// empty means their id.
 	OIDC string `yaml:"oidc"`
@@ -215,6 +232,14 @@ func (c *Config) normalize() error {
 			o.Name = "single sign-on"
 		}
 	}
+	if sp := c.Spawner; sp != nil {
+		if sp.URL == "" {
+			return fmt.Errorf("spawner: url is required")
+		}
+		if sp.TokenEnv != "" {
+			sp.Token = os.Getenv(sp.TokenEnv)
+		}
+	}
 	seen := map[string]bool{}
 	for i, u := range c.Users {
 		if u.ID == "" {
@@ -243,16 +268,38 @@ func (c *Config) User(id string) *User {
 
 // UserByToken returns the user a bearer token belongs to, or nil.
 func (c *Config) UserByToken(token string) *User {
+	u, _ := c.tokenUser(token)
+	return u
+}
+
+// IsAdminToken tells whether token may act as the user on their teams: one
+// of their admin tokens, or any of their tokens when they have none
+// configured (as before admin tokens existed).
+func (c *Config) IsAdminToken(token string) bool {
+	u, admin := c.tokenUser(token)
+	return admin || (u != nil && len(u.AdminSHA256) == 0)
+}
+
+func (c *Config) tokenUser(token string) (*User, bool) {
 	sum := sha256.Sum256([]byte(token))
 	want := hex.EncodeToString(sum[:])
-	for i := range c.Users {
-		for _, h := range c.Users[i].TokenSHA256 {
+	match := func(hashes []string) bool {
+		for _, h := range hashes {
 			if subtle.ConstantTimeCompare([]byte(strings.ToLower(h)), []byte(want)) == 1 {
-				return &c.Users[i]
+				return true
 			}
 		}
+		return false
 	}
-	return nil
+	for i := range c.Users {
+		if match(c.Users[i].AdminSHA256) {
+			return &c.Users[i], true
+		}
+		if match(c.Users[i].TokenSHA256) {
+			return &c.Users[i], false
+		}
+	}
+	return nil, false
 }
 
 // UserByOIDC returns the user whose oidc value (or id) is v, or nil.

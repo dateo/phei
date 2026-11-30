@@ -80,6 +80,7 @@ func (h *ClaudeCode) SetTeams(m *teams.Manager) { h.teams = m }
 // local is what `phei hook` adds about the machine it runs on.
 type local struct {
 	Agent     string  `json:"agent"` // $PHEI_AGENT: the agent's name, e.g. claude-2
+	Proc      string  `json:"proc"`  // host:pid of the Claude process (kept across /clear)
 	Host      string  `json:"host"`
 	GitRoot   string  `json:"git_root"`
 	Repo      string  `json:"repo"`
@@ -95,6 +96,8 @@ type local struct {
 type input struct {
 	SessionID            string          `json:"session_id"`
 	Event                string          `json:"hook_event_name"`
+	Reason               string          `json:"reason"` // SessionEnd: clear, logout, prompt_input_exit, other
+	Source               string          `json:"source"` // SessionStart: startup, resume, clear, compact
 	Cwd                  string          `json:"cwd"`
 	Prompt               string          `json:"prompt"`
 	ToolName             string          `json:"tool_name"`
@@ -110,7 +113,6 @@ type input struct {
 	Phei         local  `json:"phei"`
 }
 
-// headless is a session nobody watches: a worker's.
 // agent is the session's agent name: $PHEI_AGENT as `phei hook` sends it,
 // so one user's Claude Codes can be told apart, else claude-code.
 func (in input) agent() string {
@@ -120,7 +122,9 @@ func (in input) agent() string {
 	return "claude-code"
 }
 
-func (in input) headless() bool { return in.Phei.Task != "" || in.Phei.Worker != "" }
+// headless is a session nobody watches: a worker's. A session the team
+// leader spawned ($PHEI_TASK alone) is an ordinary interactive one.
+func (in input) headless() bool { return in.Phei.Worker != "" }
 
 // Handle answers one hook event of principal's Claude Code. wait is how long
 // the hook may wait for the human (0: MaxWait). It returns the hook's JSON
@@ -144,6 +148,9 @@ func (h *ClaudeCode) Handle(ctx context.Context, principal string, body []byte, 
 		}
 		delete(h.sessions, sid)
 		h.mu.Unlock()
+		if h.teams != nil {
+			h.teams.SessionEnded(sid, in.Reason) // leaves its team; /clear keeps the process's choices
+		}
 		h.b.CloseSession(sid)
 		return nil, nil
 	}
@@ -182,6 +189,7 @@ func (h *ClaudeCode) observe(in input, sid string) {
 	if h.teams == nil {
 		return
 	}
+	h.teams.SetProc(sid, in.Phei.Proc)
 	report := func(i *teams.Info) {
 		l := in.Phei
 		if l.Host != "" {
@@ -214,10 +222,32 @@ func (h *ClaudeCode) sessionStart(ctx context.Context, principal, sid string, in
 	if h.teams == nil || in.headless() {
 		return nil
 	}
-	if team := in.Phei.Team; team != "" {
+	team := in.Phei.Team
+	// Only a /clear continues a process the human chose a team for; a new
+	// process that got the same pid (its predecessor ended unseen) does not.
+	if choice, ok := h.teams.OverrideFor(in.Phei.Proc); ok && in.Source == "clear" {
+		team = choice // the human moved this Claude process; /clear keeps that
+		if team == "" {
+			return nil
+		}
+	}
+	if team != "" {
+		var task teams.Task
+		if in.Phei.Task != "" { // spawned by the leader: take the task first, so it never leads
+			h.teams.MarkSpawned(sid)
+			var err error
+			if task, err = h.teams.TakeSpawned(principal, sid, team, in.Phei.Task); err != nil {
+				h.log.Info("spawned session without its task", "session", sid, "task", in.Phei.Task, "err", err)
+			}
+		}
 		if t, err := h.teams.Join(principal, sid, team, "", false); err == nil {
-			return withContext("SessionStart", fmt.Sprintf("You were started for team %s through phei; you are its %s. "+
-				"See team_status for your peers, tasks and leader.", t.Name, roleOf(t, sid)))
+			text := fmt.Sprintf("You were started for team %s through phei; you are its %s. "+
+				"See team_status for your peers, tasks and leader.", t.Name, roleOf(t, sid))
+			if task.ID != "" {
+				text += fmt.Sprintf(" You work on task %s (%s), assigned to you; report it with team_task "+
+					"(action done or failed, task %s) and a result.", task.ID, task.Title, task.ID)
+			}
+			return withContext("SessionStart", text)
 		}
 		return nil
 	}

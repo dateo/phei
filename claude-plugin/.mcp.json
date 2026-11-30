@@ -3,6 +3,7 @@
     "phei": {
       "type": "http",
       "url": "${user_config.url}/mcp",
+      "headersHelper": "phei mcp-headers",
       "headers": {
         "Authorization": "Bearer ${user_config.token}",
         "X-Phei-Agent": "${PHEI_AGENT:-}"

@@ -16,7 +16,13 @@ func (s *Server) SetTeams(m *teams.Manager) { s.teams = m }
 
 func (s *Server) teamRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/teams", s.authed(s.listTeams))
-	mux.HandleFunc("POST /api/teams/{team}/leader", s.authed(s.setLeader))
+	mux.HandleFunc("POST /api/teams/{team}/leader", s.admin(s.setLeader))
+	// Standing teams (by agent) the user makes and changes.
+	mux.HandleFunc("POST /api/teams", s.admin(s.createTeam))
+	mux.HandleFunc("PATCH /api/teams/{team}", s.admin(s.updateTeam))
+	mux.HandleFunc("DELETE /api/teams/{team}", s.admin(s.deleteTeam))
+	mux.HandleFunc("POST /api/teams/{team}/members", s.admin(s.addMember))
+	mux.HandleFunc("DELETE /api/teams/{team}/members/{session}", s.admin(s.removeMember))
 	mux.HandleFunc("POST /api/teams/workers", s.authed(s.registerWorker))
 	mux.HandleFunc("POST /api/teams/workers/{id}/next", s.authed(s.nextTask))
 	mux.HandleFunc("DELETE /api/teams/workers/{id}", s.authed(s.leaveWorker))
@@ -185,4 +191,93 @@ func (s *Server) completeTask(w http.ResponseWriter, r *http.Request, p string) 
 		return
 	}
 	writeJSON(w, t)
+}
+
+// createTeam makes a standing team: {name, agents, leaderAgent}.
+func (s *Server) createTeam(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	var in struct {
+		Name        string   `json:"name"`
+		Agents      []string `json:"agents"`
+		LeaderAgent string   `json:"leaderAgent"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "send {\"name\", \"agents\": [...], \"leaderAgent\"}")
+		return
+	}
+	t, err := s.teams.CreateStanding(p, in.Name, in.Agents, in.LeaderAgent)
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(t)
+}
+
+// updateTeam changes a standing team: {name?, agents?, leaderAgent?, spawn?}.
+func (s *Server) updateTeam(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	var in struct {
+		Name        *string            `json:"name"`
+		Agents      *[]string          `json:"agents"`
+		LeaderAgent *string            `json:"leaderAgent"`
+		Spawn       *teams.SpawnPolicy `json:"spawn"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "send {\"name\"?, \"agents\"?, \"leaderAgent\"?, \"spawn\"?}")
+		return
+	}
+	t, err := s.teams.Update(p, r.PathValue("team"), in.Name, in.Agents, in.LeaderAgent, in.Spawn)
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	writeJSON(w, t)
+}
+
+func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	if err := s.teams.Delete(p, r.PathValue("team")); err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// addMember puts a running session into a team: {session_id}.
+func (s *Server) addMember(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	var in struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in); err != nil || in.SessionID == "" {
+		writeErr(w, http.StatusBadRequest, "send {\"session_id\"}")
+		return
+	}
+	t, err := s.teams.AddSession(p, r.PathValue("team"), in.SessionID)
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	writeJSON(w, t)
+}
+
+func (s *Server) removeMember(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	if err := s.teams.RemoveSession(p, r.PathValue("team"), r.PathValue("session")); err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

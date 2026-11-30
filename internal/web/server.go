@@ -222,6 +222,33 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, string)) http
 	}
 }
 
+// isAdmin tells whether the request may change the user's teams: an admin
+// token (admin_sha256), or the user logged in to the web inbox. A browser
+// login counts as the user; agents use their bearer tokens.
+func (s *Server) isAdmin(r *http.Request) bool {
+	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		tok := strings.TrimPrefix(h, "Bearer ")
+		if s.cfg.IsAdminToken(tok) {
+			return true
+		}
+		// Tokens the user made in the inbox: theirs unless they set admin tokens.
+		u := s.userByToken(tok)
+		return u != nil && len(u.AdminSHA256) == 0
+	}
+	return s.principal(r) != ""
+}
+
+// admin is authed for changes only the user may make.
+func (s *Server) admin(h func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+	return s.authed(func(w http.ResponseWriter, r *http.Request, p string) {
+		if !s.isAdmin(r) {
+			writeErr(w, http.StatusForbidden, "only the user may change teams")
+			return
+		}
+		h(w, r, p)
+	})
+}
+
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Token string `json:"token"`
@@ -442,6 +469,11 @@ func (s *Server) doAnswer(w http.ResponseWriter, r *http.Request, p, via string)
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil || len(in.Value) == 0 {
 		writeErr(w, http.StatusBadRequest, "send {\"value\": ...}")
+		return
+	}
+	// A leader's spawn approval is the human's alone: not for an agent's token.
+	if q, err := s.b.Question(p, r.PathValue("id")); err == nil && teams.HumanOnly(q) && !s.isAdmin(r) {
+		writeErr(w, http.StatusForbidden, "only the user may answer this question")
 		return
 	}
 	if via == "inbox" && r.Header.Get("X-Phei-Client") != "" {

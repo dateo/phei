@@ -65,6 +65,9 @@ func withLocal(body []byte) []byte {
 	}
 	l := map[string]any{"agent": os.Getenv("PHEI_AGENT"), "team": os.Getenv("PHEI_TEAM"), "task": os.Getenv("PHEI_TASK"), "worker": os.Getenv("PHEI_WORKER")}
 	l["host"], _ = os.Hostname()
+	// The Claude process that runs this hook: /clear starts a new session in
+	// it, so phei can keep the human's team choices for the process.
+	l["proc"] = fmt.Sprintf("%s:%d", l["host"], os.Getppid())
 	l["load1"], l["mem_free_mb"] = hostLoad()
 	switch ev["hook_event_name"] {
 	case "SessionStart", "UserPromptSubmit":

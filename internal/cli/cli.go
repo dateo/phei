@@ -47,7 +47,7 @@ var Version = "dev"
 // Main runs the phei command with os.Args and exits on failure.
 func Main() {
 	root := &cobra.Command{Use: "phei", Short: "Lets agents report progress to and ask questions of their humans", SilenceUsage: true}
-	root.AddCommand(serveCmd(), tuiCmd(), settingsCmd(), usageCmd(), hookCmd(), teamCmd(), tokenCmd(), versionCmd())
+	root.AddCommand(serveCmd(), tuiCmd(), settingsCmd(), usageCmd(), hookCmd(), mcpHeadersCmd(), teamCmd(), tokenCmd(), versionCmd())
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}
@@ -327,6 +327,9 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user, listen string)
 		return err
 	}
 	b.OnSessionClose(tm.SessionClosed)
+	if sp := cfg.Spawner; sp != nil {
+		tm.Spawner = teams.HTTPSpawner(sp.URL, sp.Token, &http.Client{Timeout: time.Minute})
+	}
 	httpSrv.SetTeams(tm)
 	cc := hooks.NewClaudeCode(b, set, log)
 	cc.SetTeams(tm)

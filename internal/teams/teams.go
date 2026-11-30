@@ -38,6 +38,10 @@ const (
 	TaskDone      = "done"
 	TaskFailed    = "failed"
 	TaskCancelled = "cancelled"
+	// A spawned task (spawn.go) waits for the user's approval, then for the
+	// session the spawner starts for it.
+	TaskApproval = "approval"
+	TaskSpawning = "spawning"
 )
 
 // Agent states, as phei last saw them.
@@ -75,6 +79,12 @@ type Team struct {
 	// away from it, and phei hands it on only when its session ends.
 	Pinned  string    `json:"pinned,omitempty"`
 	Created time.Time `json:"created"`
+	// Agents and LeaderAgent make a standing team (standing.go): the agents
+	// that may take part, and the one the human chose to lead.
+	Agents      []string `json:"agents,omitempty"`
+	LeaderAgent string   `json:"leaderAgent,omitempty"`
+	// Spawn is how its leader may start sessions on its agents (spawn.go).
+	Spawn SpawnPolicy `json:"spawn,omitzero"`
 }
 
 // Leader is the team's leading session, or "".
@@ -91,6 +101,10 @@ func (t Team) Leader() string {
 func (t *Team) clone() Team {
 	c := *t
 	c.Members = slices.Clone(t.Members)
+	c.Agents = slices.Clone(t.Agents)
+	if c.Standing() {
+		c.Spawn = c.Spawn.withDefaults()
+	}
 	return c
 }
 
@@ -105,22 +119,26 @@ func (t *Team) member(sid string) *Member {
 
 // Task is work one agent hands another.
 type Task struct {
-	ID           string    `json:"id"`
-	TeamID       string    `json:"teamId"`
-	Principal    string    `json:"principal"`
-	From         string    `json:"from"` // the delegating session
-	FromAgent    string    `json:"fromAgent,omitempty"`
-	To           string    `json:"to,omitempty"` // a session, or "" for whoever is free
-	Title        string    `json:"title"`
-	Instructions string    `json:"instructions"`
-	Status       string    `json:"status"`
-	Assignee     string    `json:"assignee,omitempty"`
-	RunID        string    `json:"runId,omitempty"`
-	Result       string    `json:"result,omitempty"`
-	Attempts     int       `json:"attempts,omitempty"`
-	Note         string    `json:"note,omitempty"` // why it was offered again
-	Created      time.Time `json:"created"`
-	Updated      time.Time `json:"updated"`
+	ID           string `json:"id"`
+	TeamID       string `json:"teamId"`
+	Principal    string `json:"principal"`
+	From         string `json:"from"` // the delegating session
+	FromAgent    string `json:"fromAgent,omitempty"`
+	To           string `json:"to,omitempty"` // a session, or "" for whoever is free
+	Title        string `json:"title"`
+	Instructions string `json:"instructions"`
+	Status       string `json:"status"`
+	Assignee     string `json:"assignee,omitempty"`
+	RunID        string `json:"runId,omitempty"`
+	Result       string `json:"result,omitempty"`
+	Attempts     int    `json:"attempts,omitempty"`
+	Note         string `json:"note,omitempty"` // why it was offered again
+	// SpawnAgent is the agent a session was started on for this task, by
+	// the team leader (spawn.go); Root the leader's git root it works from.
+	SpawnAgent string    `json:"spawnAgent,omitempty"`
+	Root       string    `json:"root,omitempty"`
+	Created    time.Time `json:"created"`
+	Updated    time.Time `json:"updated"`
 }
 
 // Info is what phei knows about an agent session beyond the broker: where
@@ -164,14 +182,28 @@ type Manager struct {
 	LeaderWait   time.Duration
 	LeaderTTL    time.Duration
 	LimitBackoff time.Duration
+	// Spawner starts a session for a spawned task (nil: phei cannot);
+	// SpawnWait is how long an approval waits for the user, SpawnStartWait
+	// how long a started session has to take its task.
+	Spawner        SpawnFunc
+	SpawnWait      time.Duration
+	SpawnStartWait time.Duration
+	// SpawnGone is how long a spawned task's session may give no sign of
+	// life (killed without a SessionEnd, never resumed) before its task
+	// fails and frees its place.
+	SpawnGone time.Duration
 
 	mu        sync.Mutex
 	teams     map[string]*Team
 	bySession map[string]string // session → team
 	tasks     map[string]*Task
 	info      map[string]*Info
-	asked     map[string]bool // sessions phei asked the human to join a team
-	wake      chan struct{}   // closed and renewed when a task opens
+	asked     map[string]bool   // sessions phei asked the human to join a team
+	procOf    map[string]string // session → its Claude process (host:pid)
+	overrides map[string]string // Claude process → the human's team for it ("" none)
+	wake      chan struct{}     // closed and renewed when a task opens
+	// spawnedFor: sessions started with $PHEI_TASK; they never lead by pinning
+	spawnedFor map[string]bool
 }
 
 // New returns a manager with the teams and tasks of store.
@@ -179,7 +211,9 @@ func New(b *broker.Broker, store Store, log *slog.Logger) (*Manager, error) {
 	m := &Manager{
 		b: b, store: store, log: log,
 		LeaderWait: 5 * time.Minute, LeaderTTL: 15 * time.Minute, LimitBackoff: 15 * time.Minute,
-		teams: map[string]*Team{}, bySession: map[string]string{}, tasks: map[string]*Task{},
+		SpawnWait: 24 * time.Hour, SpawnStartWait: 10 * time.Minute, SpawnGone: 24 * time.Hour,
+		spawnedFor: map[string]bool{},
+		teams:      map[string]*Team{}, bySession: map[string]string{}, tasks: map[string]*Task{},
 		info: map[string]*Info{}, asked: map[string]bool{}, wake: make(chan struct{}),
 	}
 	if store == nil {
@@ -207,6 +241,7 @@ func New(b *broker.Broker, store Store, log *slog.Logger) (*Manager, error) {
 			continue
 		}
 		m.tasks[t.ID] = t
+		m.restoreSpawn(t)
 	}
 	return m, nil
 }
@@ -222,7 +257,7 @@ func (m *Manager) saveTeam(t *Team) {
 		return
 	}
 	var err error
-	if len(t.Members) == 0 {
+	if len(t.Members) == 0 && !t.Standing() {
 		err = m.store.DeleteTeam(t.ID)
 	} else {
 		err = m.store.PutTeam(*t)
@@ -316,6 +351,11 @@ func (m *Manager) Create(principal, sid, name string) (Team, error) {
 	if id, ok := m.bySession[sid]; ok {
 		return m.teams[id].clone(), fmt.Errorf("%w: already in team %s", ErrInvalid, id)
 	}
+	for _, t := range m.teams {
+		if t.Principal == principal && t.Standing() && name != "" && t.Name == name {
+			return Team{}, fmt.Errorf("%w: %s is a team the human made; ask them to add you", ErrInvalid, name)
+		}
+	}
 	return m.create(principal, sid, name, false).clone(), nil
 }
 
@@ -364,6 +404,20 @@ func RepoName(repo string) string {
 // Join adds sid to a team: the team named by team (its id or name), or the
 // team of the agent session with (made around it, led by it, if it has none).
 func (m *Manager) Join(principal, sid, team, with string, worker bool) (Team, error) {
+	t, err := m.join(principal, sid, team, with, worker)
+	if err == nil && t.Standing() && t.LeaderAgent != "" && !worker {
+		m.mu.Lock()
+		spawned := m.spawned(sid)
+		m.mu.Unlock()
+		if mem := t.member(sid); mem != nil && mem.Agent == t.LeaderAgent && !spawned {
+			m.pinLeaderAgent(t.ID) // the human's leader agent leads when it is there
+			t = m.team(t.ID)
+		}
+	}
+	return t, err
+}
+
+func (m *Manager) join(principal, sid, team, with string, worker bool) (Team, error) {
 	if _, ok := m.session(principal, sid); !ok {
 		return Team{}, fmt.Errorf("%w: session %q", ErrNotFound, sid)
 	}
@@ -379,10 +433,9 @@ func (m *Manager) Join(principal, sid, team, with string, worker bool) (Team, er
 	var t *Team
 	switch {
 	case team != "":
-		for _, x := range m.teams {
-			if x.Principal == principal && (x.ID == team || x.Name == team) {
-				t = x
-			}
+		t = m.find(principal, team)
+		if t == nil && teamID.MatchString(team) {
+			return Team{}, fmt.Errorf("%w: team %s (deleted?)", ErrNotFound, team)
 		}
 		if t == nil {
 			if !worker {
@@ -406,6 +459,10 @@ func (m *Manager) Join(principal, sid, team, with string, worker bool) (Team, er
 	default:
 		return Team{}, fmt.Errorf("%w: name a team or an agent session to join", ErrInvalid)
 	}
+	s, _ := m.session(principal, sid)
+	if !t.allows(s.Agent, worker) {
+		return Team{}, fmt.Errorf("%w: %s is not one of team %s's agents", ErrForbidden, s.Agent, t.Name)
+	}
 	m.add(t, sid, worker)
 	return t.clone(), nil
 }
@@ -422,7 +479,7 @@ func (m *Manager) Leave(sid string) {
 	led := t.Leader() == sid
 	t.Members = slices.DeleteFunc(t.Members, func(x Member) bool { return x.SessionID == sid })
 	delete(m.bySession, sid)
-	if len(t.Members) == 0 {
+	if len(t.Members) == 0 && !t.Standing() {
 		delete(m.teams, id)
 	}
 	m.saveTeam(t)
@@ -462,6 +519,9 @@ func (m *Manager) Lead(principal, sid, to string) (Team, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.teams[id] != t { // deleted meanwhile: do not save it back
+		return Team{}, fmt.Errorf("%w: team %s", ErrNotFound, id)
+	}
 	nm := t.member(next)
 	if nm == nil || nm.Worker {
 		return t.clone(), fmt.Errorf("%w: %s is no member that can lead", ErrInvalid, next)
@@ -591,6 +651,10 @@ func (m *Manager) elect(id string) {
 	}
 	m.mu.Lock()
 	tt := m.teams[id]
+	if tt == nil { // deleted meanwhile
+		m.mu.Unlock()
+		return
+	}
 	for i := range tt.Members {
 		tt.Members[i].Role = RoleMember
 		if tt.Members[i].SessionID == next {
@@ -814,7 +878,7 @@ func (m *Manager) Complete(sid, id string, ok bool, result string) (Task, error)
 		return Task{}, fmt.Errorf("%w: task %s isn't assigned to you", ErrNotFound, id)
 	}
 	in := m.info[sid]
-	limited := !ok && in != nil && in.State == StateLimited
+	limited := !ok && in != nil && in.State == StateLimited && t.SpawnAgent == ""
 	m.mu.Unlock()
 	if limited {
 		m.Reoffer(sid, "the agent working on it hit its usage limit")
@@ -869,15 +933,17 @@ func (m *Manager) Limited(sid, errText string) {
 	m.Report(sid, func(in *Info) {
 		in.State, in.LimitedAt, in.LimitError = StateLimited, time.Now(), errText
 	})
+	m.failSpawnOf(sid, "the session hit its usage limit: "+errText)
 	m.Reoffer(sid, "the agent working on it hit its usage limit")
 }
 
-// Reoffer opens sid's assigned tasks again for another agent.
+// Reoffer opens sid's assigned tasks again for another agent. Spawned
+// tasks stay: they belong to the session started for them.
 func (m *Manager) Reoffer(sid, why string) {
 	m.mu.Lock()
 	var moved []Task
 	for _, t := range m.tasks {
-		if t.Assignee == sid && t.Status == TaskAssigned {
+		if t.Assignee == sid && t.Status == TaskAssigned && t.SpawnAgent == "" {
 			t.Status, t.Assignee, t.Note, t.Updated = TaskOpen, "", why, time.Now()
 			if t.To == sid {
 				t.To = ""

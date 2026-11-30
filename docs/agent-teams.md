@@ -168,6 +168,105 @@ These always go **straight to you**:
 
 After a phei restart, questions that waited for a leader go to you.
 
+## Standing teams
+
+A team can also be **made by you, from agents**: it lists the agents that may
+take part and the agent you want to lead, and it stays when none of their
+sessions is in it. An agent can be in several standing teams and still run
+sessions outside them: a session takes part only when it was **started for the
+team** (`$PHEI_TEAM` holding the team's id) or you add it.
+
+| Request | What it does |
+|---|---|
+| `POST /api/teams` `{"name", "agents": [...], "leaderAgent"}` | make a standing team; the name is unique among your teams (letters, digits, `.`, `_`, `-`) |
+| `PATCH /api/teams/{team}` `{"name"?, "agents"?, "leaderAgent"?, "spawn"?}` | rename it, change its agents (sessions of agents taken out leave, and are told), choose another leader agent, set how its leader may start sessions (below) |
+| `DELETE /api/teams/{team}` | delete it: its sessions leave and are told, its tasks are dropped |
+| `POST /api/teams/{team}/members` `{"session_id"}` | add a running session of one of its agents (out of the team it was in) |
+| `DELETE /api/teams/{team}/members/{session}` | take a session out |
+
+- **Who may join:** only sessions of the team's agents (by `$PHEI_AGENT`);
+  a worker when the team lists `worker:<its name>`. Others are refused.
+- **The leader agent** leads whenever it has a session in the team, pinned.
+  When that session ends, phei elects as usual; the leader agent's next team
+  session takes the lead back.
+- **Ended sessions leave** their team; the standing team stays. A resumed
+  session takes part again when it is started for the team.
+- **`/clear`** starts a new session in the same Claude process, which would
+  join `$PHEI_TEAM` again. When you took that process's session out of the
+  team, or moved it to another, your choice holds for the process until it
+  ends (`phei hook` reports the process as `host:pid`, its parent). It applies
+  only to sessions that `/clear` starts; a new Claude process follows
+  `$PHEI_TEAM`. Run `phei hook` directly as the hook command (as the plugin
+  does): a wrapper shell or pipe in between hides the Claude process.
+- **Agents themselves** cannot join a standing team (`team_membership join`
+  is refused) or take its name for a team of their own; an agent that leaves
+  one is treated like your choice: its `/clear` does not bring it back.
+- **`$PHEI_TEAM`** with an id names an existing team: a deleted team's id is
+  refused. A plain name that matches no team still forms a team, as
+  `phei team spawn` does.
+
+### The leader starts sessions
+
+The leader of a standing team can start an **interactive session** on one of
+the team's agents with `team_spawn` (`agent`, `title`, `instructions`): on
+another Claude account, if that agent has its own login. phei makes a task of
+it and asks the **spawner** (below) to start the session, in a new git worktree
+of the leader's repository on a branch of its own; the leader merges. The
+session runs like any other (its terminal, its permission prompts, your
+inbox), joins the team with `$PHEI_TEAM` and works on its task (`$PHEI_TASK`).
+Its result reaches the leader as a `from_agents` message of kind `result`.
+
+- **Asked first, or free.** A team's `spawn.mode` is `ask` (the default) or
+  `free`. With `ask`, you get a question first; only your yes starts the
+  session. The question is yours: no leader can answer or forward it. No
+  answer within 24 hours, or a phei restart meanwhile, counts as no.
+- **A limit.** `spawn.max` (default 3, at most 20) counts the team's spawned
+  tasks that are unfinished, approvals still open included. A place is free
+  again when its task is done, failed or cancelled (`team_task cancel` by the
+  leader), even if its session stays open. A task whose session gives no sign
+  of life for 24 hours (killed, never resumed) fails and frees its place.
+- **Only you approve.** The approval can't be answered by an agent: not with
+  `team_question`, nor with an agent's token on the answer API (with
+  `admin_sha256` set).
+- **The task ends** when the session reports it (`team_task done` or
+  `failed`), or fails when the session ends without that, hits a usage limit
+  (the leader learns the reason), or the started session does not take it
+  within 10 minutes. `/clear` and a resume keep it: the next session with the
+  same `$PHEI_TASK` takes it over.
+- A session started with `$PHEI_TASK` **never takes the lead** through the
+  leader agent, even on the leader's own agent and after its task ended.
+- Set `PATCH /api/teams/{team}` `{"spawn": {"mode": "free", "max": 5}}`.
+
+**The spawner** is the service that starts sessions; phei only asks it:
+
+```yaml
+spawner:
+  url: http://session-broker:8790/hook/spawn
+  token_env: PHEI_SPAWN_TOKEN   # sent as bearer
+```
+
+phei POSTs `{"agent", "team", "task", "prompt", "root"}`: start a session of
+`agent` with `$PHEI_TEAM=team` and `$PHEI_TASK=task`, in a new worktree of the
+repository at `root`, with `prompt` as its first message. Any 2xx means
+started. Without a spawner, `team_spawn` answers that this phei cannot start
+sessions. Give the token to phei and the spawner only, not to agents.
+
+**MCP and hooks name the same process.** Claude Code's hooks and its MCP
+connection are separate sessions to phei. The plugin's MCP server runs
+`phei mcp-headers` as its `headersHelper`, which names the Claude process
+(`X-Phei-Proc`, `host:pid`) as `phei hook` does, so the agent's team tools act
+as the hook session in the team; only a connection naming the same agent
+(`X-Phei-Agent`) is linked. Without it, an agent started for a team
+(`$PHEI_TEAM`) does not see its team through MCP.
+
+### Who may change teams
+
+With **`admin_sha256`** set for a user, only those tokens (for example a UI
+acting for the user) and a login to the web inbox may make, change or delete
+teams, move sessions and choose leaders; the user's other tokens (their
+agents') may only read teams. Without `admin_sha256`, every token of the user
+may, as before.
+
 ## Limits
 
 - A Claude Code session waiting at its prompt can't be pushed into: it gets

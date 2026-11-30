@@ -48,8 +48,16 @@ func (s *Server) addTeamTools(srv *mcp.Server) {
 		Name: "team_task",
 		Description: "action delegate: hand a task (title, instructions) to a member (to) or to whoever is free, such as an idle " +
 			"worker; you get its result as a from_agents message. action take: take a task offered to you (task_id) or the oldest " +
-			"open one. action done / failed: report a task you took, with result (what you did and where: branch, files).",
+			"open one. action done / failed: report a task you took, with result (what you did and where: branch, files). " +
+			"action cancel: as leader, cancel a task you started with team_spawn (task_id), freeing its place.",
 	}, s.teamTask)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "team_spawn",
+		Description: "As leader of a team the human made, start an interactive session on one of the team's agents (agent) " +
+			"working on a new task (title, instructions) in a git worktree of your repository. The human may be asked first; " +
+			"the call returns at once with the task. Its result, or why it did not start, comes to you as a from_agents " +
+			"message of kind result. The team allows only a few such sessions at a time.",
+	}, s.teamSpawn)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "team_question",
 		Description: "As team leader, settle a subordinate's question that waits with you: action answer with answer (as for " +
@@ -76,7 +84,7 @@ type AgentInfo struct {
 }
 
 func (s *Server) teamStatus(ctx context.Context, req *mcp.CallToolRequest, _ TeamStatusIn) (*mcp.CallToolResult, TeamStatusOut, error) {
-	sid, err := s.session(req)
+	sid, err := s.teamSession(req)
 	if err != nil {
 		return nil, TeamStatusOut{}, err
 	}
@@ -119,7 +127,7 @@ type MembershipOut struct {
 }
 
 func (s *Server) teamMembership(ctx context.Context, req *mcp.CallToolRequest, in MembershipIn) (*mcp.CallToolResult, MembershipOut, error) {
-	sid, err := s.session(req)
+	sid, err := s.teamSession(req)
 	if err != nil {
 		return nil, MembershipOut{}, err
 	}
@@ -128,13 +136,13 @@ func (s *Server) teamMembership(ctx context.Context, req *mcp.CallToolRequest, i
 	note := ""
 	switch in.Action {
 	case "join":
-		t, err = s.teams.Join(p, sid, in.Team, in.SessionID, false)
+		t, err = s.teams.JoinAsAgent(p, sid, in.Team, in.SessionID)
 		note = "You are in team " + t.Name + "."
 	case "start":
 		t, err = s.teams.Create(p, sid, in.Name)
 		note = "You lead team " + t.Name + ". Others join it with team_membership join and your session id, " + sid + "."
 	case "leave":
-		s.teams.Leave(sid)
+		s.teams.LeaveAsAgent(sid)
 		note = "You left your team."
 	case "lead":
 		t, err = s.teams.Lead(p, sid, in.SessionID)
@@ -165,7 +173,7 @@ type SentOut struct {
 }
 
 func (s *Server) teamMessage(ctx context.Context, req *mcp.CallToolRequest, in TeamMessageIn) (*mcp.CallToolResult, SentOut, error) {
-	sid, err := s.session(req)
+	sid, err := s.teamSession(req)
 	if err != nil {
 		return nil, SentOut{}, err
 	}
@@ -191,7 +199,7 @@ type TaskOut struct {
 }
 
 func (s *Server) teamTask(ctx context.Context, req *mcp.CallToolRequest, in TeamTaskIn) (*mcp.CallToolResult, TaskOut, error) {
-	sid, err := s.session(req)
+	sid, err := s.teamSession(req)
 	if err != nil {
 		return nil, TaskOut{}, err
 	}
@@ -217,6 +225,53 @@ func (s *Server) teamTask(ctx context.Context, req *mcp.CallToolRequest, in Team
 	return nil, TaskOut{Task: &t, Note: note, Incoming: s.incoming(sid, "")}, nil
 }
 
+type TeamSpawnIn struct {
+	Agent        string `json:"agent" jsonschema:"one of the team's agents, e.g. claude-2"`
+	Title        string `json:"title" jsonschema:"the task, one line"`
+	Instructions string `json:"instructions" jsonschema:"what the session should do, and what to report"`
+}
+
+func (s *Server) teamSpawn(ctx context.Context, req *mcp.CallToolRequest, in TeamSpawnIn) (*mcp.CallToolResult, TaskOut, error) {
+	sid, err := s.teamSession(req)
+	if err != nil {
+		return nil, TaskOut{}, err
+	}
+	t, err := s.teams.Spawn(s.principalOf(req), sid, in.Agent, in.Title, in.Instructions)
+	if err != nil {
+		return nil, TaskOut{}, err
+	}
+	note := "Starting the session; its result comes to you as a from_agents message of kind result."
+	switch t.Status {
+	case teams.TaskApproval:
+		note = "The human is asked first; if they allow it, the session starts. Either way you hear back as a from_agents message of kind result."
+	case teams.TaskFailed:
+		note = "Not started: " + t.Result
+	}
+	return nil, TaskOut{Task: &t, Note: note, Incoming: s.incoming(sid, "")}, nil
+}
+
+// procHeader names the Claude process behind an MCP connection (host:pid),
+// as phei mcp-headers sends it.
+const procHeader = "X-Phei-Proc"
+
+// teamSession is the session the team tools act as: the hook session of
+// the same Claude process and agent, which is the one in a team, else the
+// MCP connection's own.
+func (s *Server) teamSession(req *mcp.CallToolRequest) (string, error) {
+	sid, err := s.session(req)
+	if err != nil || req.Extra == nil {
+		return sid, err
+	}
+	agent := req.Extra.Header.Get(agentHeader)
+	if !broker.AgentName.MatchString(agent) {
+		return sid, nil
+	}
+	if hs := s.teams.SessionOfProc(s.principalOf(req), req.Extra.Header.Get(procHeader), agent); hs != "" {
+		return hs, nil
+	}
+	return sid, nil
+}
+
 type TeamQuestionIn struct {
 	Action     string `json:"action" jsonschema:"answer or forward"`
 	QuestionID string `json:"question_id"`
@@ -225,7 +280,7 @@ type TeamQuestionIn struct {
 }
 
 func (s *Server) teamQuestion(ctx context.Context, req *mcp.CallToolRequest, in TeamQuestionIn) (*mcp.CallToolResult, AnswerOut, error) {
-	sid, err := s.session(req)
+	sid, err := s.teamSession(req)
 	if err != nil {
 		return nil, AnswerOut{}, err
 	}

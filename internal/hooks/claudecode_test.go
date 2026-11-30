@@ -607,3 +607,117 @@ func TestAskUserQuestionLocal(t *testing.T) {
 		t.Fatalf("asked: %+v", qs)
 	}
 }
+
+// cc sends a hook event of session sid with phei's local info.
+func (f *fixture) cc(sid, event string, local map[string]any, more map[string]any) map[string]any {
+	f.t.Helper()
+	in := map[string]any{"session_id": sid, "phei": local, "cwd": "/home/alice/shop"}
+	for k, v := range more {
+		in[k] = v
+	}
+	return f.event(event, in, 0)
+}
+
+func standing(t *testing.T, f *fixture) (*teams.Manager, teams.Team) {
+	t.Helper()
+	tm, err := teams.New(f.b, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.SetTeams(tm)
+	team, err := tm.CreateStanding("alice", "shop", []string{"claude-2"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tm, team
+}
+
+// TestEndedSessionLeavesItsTeam: a session that ends leaves its team; the
+// standing team stays.
+func TestEndedSessionLeavesItsTeam(t *testing.T) {
+	f := setup(t, settings.ModeMirror)
+	tm, team := standing(t, f)
+	local := map[string]any{"agent": "claude-2", "team": team.ID, "proc": "box:1"}
+	f.cc("s1", "SessionStart", local, nil)
+	if _, ok := tm.TeamOf("cc-s1"); !ok {
+		t.Fatal("not in the team it was started for")
+	}
+	f.cc("s1", "SessionEnd", local, map[string]any{"reason": "logout"})
+	if _, ok := tm.TeamOf("cc-s1"); ok {
+		t.Fatal("an ended session is still in the team")
+	}
+	if len(tm.Teams("alice")) != 1 {
+		t.Fatal("the standing team went with its session")
+	}
+}
+
+// TestClearKeepsTheUsersChoice: /clear makes a new session of the same
+// Claude process; the human's choice for that process holds, not $PHEI_TEAM.
+func TestClearKeepsTheUsersChoice(t *testing.T) {
+	f := setup(t, settings.ModeMirror)
+	tm, team := standing(t, f)
+	local := map[string]any{"agent": "claude-2", "team": team.ID, "proc": "box:1"}
+	f.cc("s1", "SessionStart", local, nil)
+	if err := tm.RemoveSession("alice", team.ID, "cc-s1"); err != nil {
+		t.Fatal(err)
+	}
+	f.cc("s1", "SessionEnd", local, map[string]any{"reason": "clear"})
+	f.cc("s2", "SessionStart", local, map[string]any{"source": "clear"})
+	if _, ok := tm.TeamOf("cc-s2"); ok {
+		t.Fatal("/clear undid the human's choice")
+	}
+	// Moved to another team: /clear lands there.
+	other, _ := tm.CreateStanding("alice", "docs", []string{"claude-2"}, "")
+	if _, err := tm.AddSession("alice", other.ID, "cc-s2"); err != nil {
+		t.Fatal(err)
+	}
+	f.cc("s2", "SessionEnd", local, map[string]any{"reason": "clear"})
+	f.cc("s3", "SessionStart", local, map[string]any{"source": "clear"})
+	if got, ok := tm.TeamOf("cc-s3"); !ok || got.ID != other.ID {
+		t.Fatalf("after /clear: %+v %v", got, ok)
+	}
+}
+
+// TestClearInAnUntouchedSessionRejoins: without a choice of the human, a
+// /clear rejoins the team the process was started for.
+func TestClearInAnUntouchedSessionRejoins(t *testing.T) {
+	f := setup(t, settings.ModeMirror)
+	tm, team := standing(t, f)
+	local := map[string]any{"agent": "claude-2", "team": team.ID, "proc": "box:1"}
+	f.cc("s1", "SessionStart", local, nil)
+	f.cc("s1", "SessionEnd", local, map[string]any{"reason": "clear"})
+	f.cc("s2", "SessionStart", local, nil)
+	if got, ok := tm.TeamOf("cc-s2"); !ok || got.ID != team.ID {
+		t.Fatalf("after /clear: %+v %v", got, ok)
+	}
+}
+
+// TestOverrideEndsWithTheProcess: when the Claude process ends, its
+// override goes; the next process follows $PHEI_TEAM again.
+func TestOverrideEndsWithTheProcess(t *testing.T) {
+	f := setup(t, settings.ModeMirror)
+	tm, team := standing(t, f)
+	local := map[string]any{"agent": "claude-2", "team": team.ID, "proc": "box:1"}
+	f.cc("s1", "SessionStart", local, nil)
+	_ = tm.RemoveSession("alice", team.ID, "cc-s1")
+	f.cc("s1", "SessionEnd", local, map[string]any{"reason": "logout"})
+	f.cc("s2", "SessionStart", local, nil) // a new process may reuse the pid
+	if _, ok := tm.TeamOf("cc-s2"); !ok {
+		t.Fatal("the ended process's override still applies")
+	}
+}
+
+// I6: a choice is kept only for /clear; a new process that happens to get
+// the same pid (no SessionEnd seen, e.g. a killed container) follows
+// $PHEI_TEAM.
+func TestChoiceOnlyForClear(t *testing.T) {
+	f := setup(t, settings.ModeMirror)
+	tm, team := standing(t, f)
+	local := map[string]any{"agent": "claude-2", "team": team.ID, "proc": "box:1"}
+	f.cc("s1", "SessionStart", local, nil)
+	_ = tm.RemoveSession("alice", team.ID, "cc-s1") // and then the process is killed: no SessionEnd
+	f.cc("s2", "SessionStart", local, map[string]any{"source": "startup"})
+	if _, ok := tm.TeamOf("cc-s2"); !ok {
+		t.Fatal("a new process inherited an old choice through its pid")
+	}
+}

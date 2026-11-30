@@ -32,6 +32,12 @@ defaults:
 
 # Log in to the web inbox through an identity provider. Register
 # <public_url>/auth/callback as its redirect URI.
+# Starts interactive sessions for team leaders (team_spawn; see
+# docs/agent-teams.md). phei POSTs {agent, team, task, prompt, root} to url.
+# spawner:
+#   url: http://session-broker:8790/hook/spawn
+#   token_env: PHEI_SPAWN_TOKEN
+
 # oidc:
 #   issuer: https://login.microsoftonline.com/<tenant id>/v2.0
 #   client_id: 00000000-0000-0000-0000-000000000000
@@ -49,6 +55,11 @@ users:
     # on the web inbox's Tokens page.
     token_sha256:
       - 0000000000000000000000000000000000000000000000000000000000000000
+    # Optional: tokens that may also change alice's teams (create, edit,
+    # delete, add or remove sessions, choose leaders), e.g. a UI acting for
+    # her. Once set, the tokens above (her agents') may only read teams.
+    # admin_sha256:
+    #   - 0000000000000000000000000000000000000000000000000000000000000000
     # Who alice is on each channel. Answers are only taken from these.
     addresses:
       echo: alice@echo
