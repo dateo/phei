@@ -163,9 +163,10 @@ Available:
 | `slack` | `slack` | DMs from the phei app over Socket Mode: buttons, a select menu, or a form in a modal; replies in the thread work too; edited in place |
 | `mail` | `mail` | SMTP out; people answer by replying (or with one-click `mailto:` buttons), read over IMAP IDLE and matched to the question by a tag signed for the recipient |
 | `signal` | `signal` | Messages from phei's own number through the `signal-cli` daemon, edited in place within Signal's limits; people answer by replying (quoting the question when several are open) or with 👍 / 👎 |
+| `webpush` | built in | Browser push notifications (Web Push with VAPID; keys made on the first start); people turn them on per browser under Settings in the web inbox, and answer yes/no and two-option questions on the notification itself |
 | `whatsapp` | `whatsapp` | Messages from phei's business number through the WhatsApp Cloud API: reply buttons or a list for choices, replies for the rest; outside WhatsApp's 24-hour window an approved template goes first and the question follows when the person writes back |
 
-Setup: [docs/matrix.md](docs/matrix.md), [docs/microsoft.md](docs/microsoft.md), [docs/rocketchat.md](docs/rocketchat.md), [docs/slack.md](docs/slack.md), [docs/mail.md](docs/mail.md), [docs/signal.md](docs/signal.md), [docs/whatsapp.md](docs/whatsapp.md).
+Setup: [docs/matrix.md](docs/matrix.md), [docs/microsoft.md](docs/microsoft.md), [docs/rocketchat.md](docs/rocketchat.md), [docs/slack.md](docs/slack.md), [docs/mail.md](docs/mail.md), [docs/signal.md](docs/signal.md), [docs/webpush.md](docs/webpush.md), [docs/whatsapp.md](docs/whatsapp.md).
 
 Channels without buttons hand phei what the person typed, and phei reads it
 against the question (`driver.ParseTextAnswer`), so every such driver answers
@@ -513,6 +514,7 @@ Early. Working:
 - mail (`phei-driver-mail`), tested against local SMTP and IMAP servers so far
 - Signal (`phei-driver-signal`), tested against a simulated signal-cli so far
 - WhatsApp (`phei-driver-whatsapp`), tested against a simulated Cloud API so far
+- browser push notifications (`webpush`, built in), payload encryption checked against RFC 8291's example, tested against a simulated push service so far
 
 Next:
 

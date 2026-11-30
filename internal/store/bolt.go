@@ -9,6 +9,7 @@ import (
 
 	"go.etcd.io/bbolt"
 
+	"github.com/dateo/phei/drivers/webpush"
 	"github.com/dateo/phei/internal/broker"
 	"github.com/dateo/phei/internal/mcpserver"
 	"github.com/dateo/phei/internal/settings"
@@ -30,6 +31,7 @@ var (
 	bucketUsage     = []byte("usage")
 	bucketTeams     = []byte("teams")
 	bucketTasks     = []byte("tasks")
+	bucketPush      = []byte("push_subscriptions")
 	keyVersion      = []byte("version")
 )
 
@@ -47,6 +49,7 @@ var (
 	_ settings.Store         = (*Bolt)(nil)
 	_ mcpserver.SessionStore = (*Bolt)(nil)
 	_ usage.Store            = (*Bolt)(nil)
+	_ webpush.Store          = (*Bolt)(nil)
 )
 
 // Open opens or creates the state file at path. It fails with ErrLocked if
@@ -60,7 +63,7 @@ func Open(path string) (*Bolt, error) {
 		return nil, err
 	}
 	err = db.Update(func(tx *bbolt.Tx) error {
-		for _, name := range [][]byte{bucketMeta, bucketRuns, bucketQuestions, bucketTokens, bucketSettings, bucketSessions, bucketUsage, bucketTeams, bucketTasks} {
+		for _, name := range [][]byte{bucketMeta, bucketRuns, bucketQuestions, bucketTokens, bucketSettings, bucketSessions, bucketUsage, bucketTeams, bucketTasks, bucketPush} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}
@@ -266,6 +269,18 @@ func (s *Bolt) DeleteTask(id string) error {
 }
 
 func (s *Bolt) LoadTasks() ([]teams.Task, error) { return loadAll[teams.Task](s, bucketTasks) }
+
+func (s *Bolt) PutPushSubscription(p webpush.Subscription) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return put(tx.Bucket(bucketPush), p.ID, p) })
+}
+
+func (s *Bolt) DeletePushSubscription(id string) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return tx.Bucket(bucketPush).Delete([]byte(id)) })
+}
+
+func (s *Bolt) LoadPushSubscriptions() ([]webpush.Subscription, error) {
+	return loadAll[webpush.Subscription](s, bucketPush)
+}
 
 func loadAll[T any](s *Bolt, bucket []byte) (out []T, err error) {
 	err = s.db.View(func(tx *bbolt.Tx) error {
