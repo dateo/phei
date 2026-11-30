@@ -113,7 +113,6 @@ type input struct {
 	Phei         local  `json:"phei"`
 }
 
-// headless is a session nobody watches: a worker's.
 // agent is the session's agent name: $PHEI_AGENT as `phei hook` sends it,
 // so one user's Claude Codes can be told apart, else claude-code.
 func (in input) agent() string {
@@ -123,7 +122,9 @@ func (in input) agent() string {
 	return "claude-code"
 }
 
-func (in input) headless() bool { return in.Phei.Task != "" || in.Phei.Worker != "" }
+// headless is a session nobody watches: a worker's. A session the team
+// leader spawned ($PHEI_TASK alone) is an ordinary interactive one.
+func (in input) headless() bool { return in.Phei.Worker != "" }
 
 // Handle answers one hook event of principal's Claude Code. wait is how long
 // the hook may wait for the human (0: MaxWait). It returns the hook's JSON
@@ -231,9 +232,22 @@ func (h *ClaudeCode) sessionStart(ctx context.Context, principal, sid string, in
 		}
 	}
 	if team != "" {
+		var task teams.Task
+		if in.Phei.Task != "" { // spawned by the leader: take the task first, so it never leads
+			h.teams.MarkSpawned(sid)
+			var err error
+			if task, err = h.teams.TakeSpawned(principal, sid, team, in.Phei.Task); err != nil {
+				h.log.Info("spawned session without its task", "session", sid, "task", in.Phei.Task, "err", err)
+			}
+		}
 		if t, err := h.teams.Join(principal, sid, team, "", false); err == nil {
-			return withContext("SessionStart", fmt.Sprintf("You were started for team %s through phei; you are its %s. "+
-				"See team_status for your peers, tasks and leader.", t.Name, roleOf(t, sid)))
+			text := fmt.Sprintf("You were started for team %s through phei; you are its %s. "+
+				"See team_status for your peers, tasks and leader.", t.Name, roleOf(t, sid))
+			if task.ID != "" {
+				text += fmt.Sprintf(" You work on task %s (%s), assigned to you; report it with team_task "+
+					"(action done or failed, task %s) and a result.", task.ID, task.Title, task.ID)
+			}
+			return withContext("SessionStart", text)
 		}
 		return nil
 	}

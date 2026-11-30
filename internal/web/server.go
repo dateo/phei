@@ -471,6 +471,11 @@ func (s *Server) doAnswer(w http.ResponseWriter, r *http.Request, p, via string)
 		writeErr(w, http.StatusBadRequest, "send {\"value\": ...}")
 		return
 	}
+	// A leader's spawn approval is the human's alone: not for an agent's token.
+	if q, err := s.b.Question(p, r.PathValue("id")); err == nil && teams.HumanOnly(q) && !s.isAdmin(r) {
+		writeErr(w, http.StatusForbidden, "only the user may answer this question")
+		return
+	}
 	if via == "inbox" && r.Header.Get("X-Phei-Client") != "" {
 		via = r.Header.Get("X-Phei-Client") // e.g. tui
 	}

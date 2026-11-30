@@ -77,7 +77,7 @@ func TestJoinByIdAfterRename(t *testing.T) {
 	b, m := setup(t, nil)
 	team, _ := m.CreateStanding("alice", "shop", []string{"claude-2"}, "")
 	name := "store"
-	if _, err := m.Update("alice", team.ID, &name, nil, nil); err != nil {
+	if _, err := m.Update("alice", team.ID, &name, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	openAs(t, b, "alice", "claude-2", "s2")
@@ -112,7 +112,7 @@ func TestNamesUnique(t *testing.T) {
 	}
 	other, _ := m.CreateStanding("alice", "docs", []string{"claude-3"}, "")
 	taken := "shop"
-	if _, err := m.Update("alice", other.ID, &taken, nil, nil); !errors.Is(err, ErrInvalid) {
+	if _, err := m.Update("alice", other.ID, &taken, nil, nil, nil); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("rename to a taken name: %v", err)
 	}
 	if _, err := m.CreateStanding("bob", "shop", []string{"claude-2"}, ""); err != nil {
@@ -143,7 +143,7 @@ func TestLeaderAgentTakesTheLead(t *testing.T) {
 	}
 	// Choosing another leader agent re-pins at once.
 	other := "claude-2"
-	got, _ = m.Update("alice", team.ID, nil, nil, &other)
+	got, _ = m.Update("alice", team.ID, nil, nil, &other, nil)
 	if got.Leader() != "s2" || got.Pinned != "s2" {
 		t.Fatalf("new leader agent: %+v", got)
 	}
@@ -156,7 +156,7 @@ func TestRemovingAnAgentTakesItsSessionsOut(t *testing.T) {
 	_, _ = m.Join("alice", "s3", team.ID, "", false)
 	_ = notes(b, "s3")
 	agents := []string{"claude-2"}
-	if _, err := m.Update("alice", team.ID, nil, &agents, nil); err != nil {
+	if _, err := m.Update("alice", team.ID, nil, &agents, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := m.TeamOf("s3"); ok {

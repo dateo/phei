@@ -48,6 +48,17 @@ type Config struct {
 	OIDC    *OIDC          `yaml:"oidc"`
 	Users   []User         `yaml:"users"`
 	Drivers map[string]any `yaml:"drivers"`
+	// Spawner, if set, starts interactive sessions for team leaders
+	// (team_spawn); without it phei cannot start sessions.
+	Spawner *Spawner `yaml:"spawner"`
+}
+
+// Spawner is the service that starts a session on an agent: phei POSTs
+// {agent, team, task, prompt, root} to URL with the token as bearer.
+type Spawner struct {
+	URL      string `yaml:"url"`
+	TokenEnv string `yaml:"token_env"`
+	Token    string `yaml:"-"`
 }
 
 // OIDC is an OpenID Connect provider for the web inbox. Its redirect URI
@@ -219,6 +230,14 @@ func (c *Config) normalize() error {
 		}
 		if o.Name == "" {
 			o.Name = "single sign-on"
+		}
+	}
+	if sp := c.Spawner; sp != nil {
+		if sp.URL == "" {
+			return fmt.Errorf("spawner: url is required")
+		}
+		if sp.TokenEnv != "" {
+			sp.Token = os.Getenv(sp.TokenEnv)
 		}
 	}
 	seen := map[string]bool{}

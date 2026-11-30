@@ -32,6 +32,12 @@ defaults:
 
 # Log in to the web inbox through an identity provider. Register
 # <public_url>/auth/callback as its redirect URI.
+# Starts interactive sessions for team leaders (team_spawn; see
+# docs/agent-teams.md). phei POSTs {agent, team, task, prompt, root} to url.
+# spawner:
+#   url: http://session-broker:8790/hook/spawn
+#   token_env: PHEI_SPAWN_TOKEN
+
 # oidc:
 #   issuer: https://login.microsoftonline.com/<tenant id>/v2.0
 #   client_id: 00000000-0000-0000-0000-000000000000

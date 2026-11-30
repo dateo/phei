@@ -102,9 +102,10 @@ func (m *Manager) CreateStanding(principal, name string, agents []string, leader
 }
 
 // Update changes a standing team: its name, its agents (sessions of agents
-// no longer in it leave, and are told) and its leader agent (pinned at once
-// when that agent has a session in the team). nil leaves a field as it is.
-func (m *Manager) Update(principal, team string, name *string, agents *[]string, leaderAgent *string) (Team, error) {
+// no longer in it leave, and are told), its leader agent (pinned at once
+// when that agent has a session in the team) and its spawn policy. nil
+// leaves a field as it is.
+func (m *Manager) Update(principal, team string, name *string, agents *[]string, leaderAgent *string, spawn *SpawnPolicy) (Team, error) {
 	m.mu.Lock()
 	t := m.find(principal, team)
 	if t == nil || !t.Standing() {
@@ -134,8 +135,17 @@ func (m *Manager) Update(principal, team string, name *string, agents *[]string,
 		m.mu.Unlock()
 		return Team{}, fmt.Errorf("%w: the leader must be one of the team's agents, not a worker", ErrInvalid)
 	}
+	if spawn != nil {
+		if err := spawn.check(); err != nil {
+			m.mu.Unlock()
+			return Team{}, err
+		}
+	}
 	if name != nil {
 		t.Name = *name
+	}
+	if spawn != nil {
+		t.Spawn = *spawn
 	}
 	t.Agents, t.LeaderAgent = nextAgents, nextLeader
 	var out []string
@@ -263,7 +273,10 @@ func (m *Manager) pinLeaderAgent(id string) {
 	}
 	for i := len(t.Members) - 1; i >= 0; i-- {
 		mem := t.Members[i]
-		if mem.Agent != t.LeaderAgent || mem.Worker {
+		m.mu.Lock()
+		spawned := m.spawned(mem.SessionID)
+		m.mu.Unlock()
+		if mem.Agent != t.LeaderAgent || mem.Worker || spawned {
 			continue
 		}
 		if s, ok := m.session(t.Principal, mem.SessionID); ok && !s.Closed {
@@ -322,6 +335,12 @@ func (m *Manager) OverrideFor(proc string) (team string, ok bool) {
 // SessionEnded takes an ended session out of its team. Unless the session
 // ended for /clear, its process is over and the human's choice for it goes.
 func (m *Manager) SessionEnded(sid, reason string) {
+	if reason != "clear" { // a /clear's next session takes the task over
+		m.failSpawnOf(sid, "the session ended without a result")
+	}
+	m.mu.Lock()
+	delete(m.spawnedFor, sid)
+	m.mu.Unlock()
 	m.Leave(sid)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -355,4 +374,29 @@ func (m *Manager) LeaveAsAgent(sid string) {
 	m.choose(sid, "")
 	m.mu.Unlock()
 	m.Leave(sid)
+}
+
+// SessionOfProc is principal's live hook session of agent in the Claude
+// process proc ("" for none): the process's MCP connection names it
+// (X-Phei-Proc), so the agent's team tools act as the session that is in
+// the team. Another agent naming the process gets nothing.
+func (m *Manager) SessionOfProc(principal, proc, agent string) string {
+	if proc == "" || agent == "" {
+		return ""
+	}
+	m.mu.Lock()
+	var sids []string
+	for sid, p := range m.procOf {
+		if p == proc {
+			sids = append(sids, sid)
+		}
+	}
+	m.mu.Unlock()
+	best := broker.Session{}
+	for _, sid := range sids {
+		if s, ok := m.session(principal, sid); ok && !s.Closed && s.Agent == agent && s.Started.After(best.Started) {
+			best = s
+		}
+	}
+	return best.ID
 }

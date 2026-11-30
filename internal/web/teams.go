@@ -217,21 +217,22 @@ func (s *Server) createTeam(w http.ResponseWriter, r *http.Request, p string) {
 	_ = json.NewEncoder(w).Encode(t)
 }
 
-// updateTeam changes a standing team: {name?, agents?, leaderAgent?}.
+// updateTeam changes a standing team: {name?, agents?, leaderAgent?, spawn?}.
 func (s *Server) updateTeam(w http.ResponseWriter, r *http.Request, p string) {
 	if s.noTeams(w) {
 		return
 	}
 	var in struct {
-		Name        *string   `json:"name"`
-		Agents      *[]string `json:"agents"`
-		LeaderAgent *string   `json:"leaderAgent"`
+		Name        *string            `json:"name"`
+		Agents      *[]string          `json:"agents"`
+		LeaderAgent *string            `json:"leaderAgent"`
+		Spawn       *teams.SpawnPolicy `json:"spawn"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&in); err != nil {
-		writeErr(w, http.StatusBadRequest, "send {\"name\"?, \"agents\"?, \"leaderAgent\"?}")
+		writeErr(w, http.StatusBadRequest, "send {\"name\"?, \"agents\"?, \"leaderAgent\"?, \"spawn\"?}")
 		return
 	}
-	t, err := s.teams.Update(p, r.PathValue("team"), in.Name, in.Agents, in.LeaderAgent)
+	t, err := s.teams.Update(p, r.PathValue("team"), in.Name, in.Agents, in.LeaderAgent, in.Spawn)
 	if err != nil {
 		writeBrokerErr(w, err)
 		return
