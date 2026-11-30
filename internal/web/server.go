@@ -26,6 +26,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/dateo/phei/drivers/webpush"
 	"github.com/dateo/phei/internal/broker"
 	"github.com/dateo/phei/internal/config"
 	"github.com/dateo/phei/internal/hooks"
@@ -52,6 +53,7 @@ type Server struct {
 	usage    *usage.Manager    // nil: no usage reports
 	ccHooks  *hooks.ClaudeCode // nil: no agent hooks
 	teams    *teams.Manager    // nil: no agent teams
+	push     *webpush.Driver   // nil: no browser push notifications
 	log      *slog.Logger
 	secret   []byte
 	oidc     *oidcLogin // nil without oidc in the config
@@ -112,6 +114,7 @@ func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler
 	mux.HandleFunc("GET /api/usage", s.authed(s.usageSummary))
 	mux.HandleFunc("POST /api/hooks/claude-code", s.authed(s.claudeCodeHook))
 	s.teamRoutes(mux)
+	s.pushRoutes(mux)
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.HandleFunc("GET /api/me", s.authed(s.me))

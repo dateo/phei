@@ -84,6 +84,7 @@ const fmtDate = t => t ? new Date(t).toLocaleDateString(undefined, { year:'numer
 async function renderTokens(created) {
   const [list, me] = await Promise.all([api('/api/tokens'), api('/api/me')]);
   app.innerHTML = `<h2>How your agents ask you</h2><div class="card" id="qmode"></div>
+    <h2>Notifications</h2><div class="card" id="push"></div>
     <h2>New token</h2><div class="card" id="newtok"></div><h2>Your tokens</h2><div id="toks"></div>`;
   const modes = [
     ['mirror', 'Both', 'Agents ask in their own window and through phei; the first answer wins.'],
@@ -99,6 +100,7 @@ async function renderTokens(created) {
     try { await api('/api/settings', { method:'PUT', body: JSON.stringify({ question_mode: r.value }) }); document.getElementById('qe').textContent = ''; }
     catch (e) { document.getElementById('qe').textContent = e.message; }
   });
+  renderPush().catch(e => { document.getElementById('push').textContent = e.message; });
   const box = document.getElementById('newtok');
   if (created) {
     const mcp = `claude mcp add --transport http phei ${created.url}/mcp \\\n  --header "Authorization: Bearer ${created.token}"`;
@@ -137,6 +139,64 @@ async function renderTokens(created) {
       await api(`/api/tokens/${t.id}`, { method:'DELETE' }); renderTokens();
     };
     toks.append(el);
+  });
+}
+
+// The notifications card: push notifications on this browser (and the list
+// of the user's other browsers).
+const b64key = s => { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+const browserName = () => {
+  const ua = navigator.userAgent;
+  const b = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+  const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : '';
+  return os ? `${b} on ${os}` : b;
+};
+
+async function renderPush() {
+  const box = document.getElementById('push');
+  let info;
+  try { info = await api('/api/webpush'); }
+  catch (e) { if (e.status === 501) { box.innerHTML = '<div class="meta">This phei does not send push notifications.</div>'; return; } throw e; }
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  let reg = null, sub = null;
+  if (supported && window.isSecureContext) {
+    reg = await navigator.serviceWorker.register('/sw.js');
+    sub = await reg.pushManager.getSubscription();
+  }
+  const here = sub && info.subscriptions.find(s => s.endpoint === sub.endpoint);
+  const others = info.subscriptions.filter(s => s !== here);
+  let html = '';
+  if (!supported) html = '<div class="meta">This browser cannot get push notifications. On an iPhone or iPad, add phei to the home screen first.</div>';
+  else if (!window.isSecureContext) html = '<div class="meta">Push notifications need phei on https (or localhost).</div>';
+  else if (Notification.permission === 'denied') html = '<div class="meta">This browser blocks notifications from phei; allow them in the site settings first.</div>';
+  else html = `<div class="between"><span>${here ? '<strong>On</strong> for this browser' : 'Get a notification on this browser when an agent asks or finishes.'}</span>
+    <span class="row">${here ? '<button id="ptest">Send a test</button><button id="poff">Turn off</button>' : '<button class="primary" id="pon">Turn on</button>'}</span></div>`;
+  if (!info.routed) html += `<div class="meta" style="margin-top:8px">None of your routes goes to <code>webpush</code> yet, so only tests arrive. Whoever runs phei adds <code>- driver: webpush</code> to your routes.</div>`;
+  if (others.length) html += '<label>Your other browsers</label>' + others.map(s =>
+    `<div class="between" style="margin-top:6px"><span>${esc(s.name || 'A browser')} <span class="meta">since ${fmtDate(s.created)}</span></span><button data-rm="${esc(s.id)}">Remove</button></div>`).join('');
+  box.innerHTML = html + '<div class="err" id="pe"></div>';
+  const fail = e => { document.getElementById('pe').textContent = e.message; };
+  const on = document.getElementById('pon');
+  if (on) on.onclick = async () => {
+    try {
+      if (await Notification.requestPermission() !== 'granted') return renderPush();
+      if (sub) await sub.unsubscribe(); // made with another key, or for another user
+      const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64key(info.publicKey) });
+      await api('/api/webpush/subscriptions', { method:'POST', body: JSON.stringify({ ...s.toJSON(), name: browserName() }) });
+      renderPush();
+    } catch (e) { fail(e); }
+  };
+  const off = document.getElementById('poff');
+  if (off) off.onclick = async () => {
+    try { await api(`/api/webpush/subscriptions/${here.id}`, { method:'DELETE' }); await sub.unsubscribe(); renderPush(); }
+    catch (e) { fail(e); }
+  };
+  const test = document.getElementById('ptest');
+  if (test) test.onclick = async () => {
+    try { await api('/api/webpush/test', { method:'POST' }); test.textContent = 'Sent'; } catch (e) { fail(e); }
+  };
+  box.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
+    try { await api(`/api/webpush/subscriptions/${b.dataset.rm}`, { method:'DELETE' }); renderPush(); } catch (e) { fail(e); }
   });
 }
 

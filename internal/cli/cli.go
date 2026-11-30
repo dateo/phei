@@ -22,6 +22,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
+	"github.com/dateo/phei/drivers/webpush"
 	"github.com/dateo/phei/internal/broker"
 	"github.com/dateo/phei/internal/config"
 	"github.com/dateo/phei/internal/drivers"
@@ -331,7 +332,22 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user, listen string)
 	cc.SetTeams(tm)
 	httpSrv.SetHooks(cc)
 
-	for _, d := range []driver.Driver{drivers.Inbox{}, drivers.Log{Logger: log.With("driver", "log")}} {
+	// Web push keeps its key pair next to the state file, which is
+	// writable where the config may not be (a container), else next to
+	// the config.
+	var pushStore webpush.Store
+	pushDir := filepath.Dir(cfgPath)
+	if st != nil {
+		pushStore = st
+		pushDir = filepath.Dir(cfg.StateFile)
+	}
+	push, err := webpush.New(webpush.Options{Dir: pushDir, PublicURL: cfg.PublicURL, Store: pushStore, Log: log.With("driver", webpush.Name)})
+	if err != nil {
+		return err
+	}
+	httpSrv.SetWebPush(push)
+
+	for _, d := range []driver.Driver{drivers.Inbox{}, drivers.Log{Logger: log.With("driver", "log")}, push} {
 		if err := host.Register(ctx, d); err != nil {
 			return err
 		}

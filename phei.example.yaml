@@ -64,6 +64,8 @@ users:
       # - driver: teams
       #   events: [ask, end]
       #   after: 15m
+      # - driver: webpush        # browsers alice turned on under Settings
+      #   events: [ask, end]
       # - driver: signal
       #   events: [ask]
       #   min_urgency: high
@@ -90,6 +92,13 @@ drivers:
   #     host: imap.example.com
   #     username: phei@example.com
   #     password_env: PHEI_MAIL_PASSWORD
+  # Browser push notifications, built in and on by default; see
+  # docs/webpush.md. The key pair is made on the first start, next to
+  # state_file. Users turn it on per browser in the web inbox.
+  # webpush:
+  #   subject: mailto:ops@example.org   # default: public_url if https
+  #   key_file: webpush-vapid.pem
+  #   ttl: 24h
   # Signal through a signal-cli daemon, see docs/signal.md. Users need
   # addresses.signal (their number, quoted).
   # signal:
