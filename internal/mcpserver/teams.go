@@ -128,13 +128,13 @@ func (s *Server) teamMembership(ctx context.Context, req *mcp.CallToolRequest, i
 	note := ""
 	switch in.Action {
 	case "join":
-		t, err = s.teams.Join(p, sid, in.Team, in.SessionID, false)
+		t, err = s.teams.JoinAsAgent(p, sid, in.Team, in.SessionID)
 		note = "You are in team " + t.Name + "."
 	case "start":
 		t, err = s.teams.Create(p, sid, in.Name)
 		note = "You lead team " + t.Name + ". Others join it with team_membership join and your session id, " + sid + "."
 	case "leave":
-		s.teams.Leave(sid)
+		s.teams.LeaveAsAgent(sid)
 		note = "You left your team."
 	case "lead":
 		t, err = s.teams.Lead(p, sid, in.SessionID)

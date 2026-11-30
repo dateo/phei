@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,17 +16,24 @@ import (
 	"github.com/dateo/phei/internal/broker"
 	"github.com/dateo/phei/internal/config"
 	"github.com/dateo/phei/internal/drivers"
+	"github.com/dateo/phei/internal/hooks"
 	"github.com/dateo/phei/internal/mcpserver"
 	"github.com/dateo/phei/internal/plugins"
+	"github.com/dateo/phei/internal/settings"
 	"github.com/dateo/phei/internal/teams"
 	"github.com/dateo/phei/pkg/driver"
 )
 
 // startTeams runs phei with agent teams, as `phei serve` wires them.
 func startTeams(t *testing.T) *httptest.Server {
+	return startTeamsWith(t, nil)
+}
+
+// startTeamsWith is startTeams with alice's admin tokens (admin_sha256).
+func startTeamsWith(t *testing.T, admin []string) *httptest.Server {
 	t.Helper()
 	cfg := &config.Config{Secret: "test", Defaults: config.Defaults{AskTimeout: time.Hour, ProgressInterval: time.Millisecond},
-		Users: []config.User{{ID: "alice", TokenSHA256: []string{hash("tok-alice")}, Routes: []config.Route{{Driver: "inbox"}}}}}
+		Users: []config.User{{ID: "alice", TokenSHA256: []string{hash("tok-alice")}, AdminSHA256: admin, Routes: []config.Route{{Driver: "inbox"}}}}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	var b *broker.Broker
 	host := plugins.New(cfg, log, func(ctx context.Context, name string, a driver.Answer) driver.AnswerResult {
@@ -39,6 +47,10 @@ func startTeams(t *testing.T) *httptest.Server {
 	tm, _ := teams.New(b, nil, log)
 	b.OnSessionClose(tm.SessionClosed)
 	ws.SetTeams(tm)
+	set, _ := settings.New(nil)
+	cc := hooks.NewClaudeCode(b, set, log) // as phei serve wires them
+	cc.SetTeams(tm)
+	ws.SetHooks(cc)
 	ms := mcpserver.New(b, "test", "", nil)
 	ms.SetTeams(tm)
 	srv := httptest.NewServer(ws.Handler(func(*http.Request) *mcp.Server { return ms.MCP() }))
@@ -154,5 +166,90 @@ func TestUserSetsTheLeader(t *testing.T) {
 		Arguments: map[string]any{"action": "lead"}})
 	if err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "only they can change that") {
 		t.Fatalf("an agent took the pinned lead: %v %+v", err, res)
+	}
+}
+
+// TestTeamAPI: the user (admin token) makes, edits and deletes standing
+// teams and moves sessions in and out; agents' tokens may only read; a
+// session started for the team ($PHEI_TEAM) of a member agent joins it.
+func TestTeamAPI(t *testing.T) {
+	srv := startTeamsWith(t, []string{hash("tok-admin")})
+	code, team := api(t, http.MethodPost, srv.URL+"/api/teams", "tok-admin",
+		map[string]any{"name": "shop", "agents": []string{"claude-2", "claude-3"}, "leaderAgent": "claude-3"})
+	if code != http.StatusCreated || team["id"] == nil {
+		t.Fatalf("create: %d %v", code, team)
+	}
+	id := team["id"].(string)
+	if code, _ := api(t, http.MethodPost, srv.URL+"/api/teams", "tok-alice", map[string]any{"name": "x", "agents": []string{"claude-2"}}); code != http.StatusForbidden {
+		t.Fatalf("agent token created a team: %d", code)
+	}
+	if code, _ := api(t, http.MethodPost, srv.URL+"/api/teams", "tok-admin", map[string]any{"name": "shop", "agents": []string{"claude-9"}}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("taken name: %d", code)
+	}
+
+	// A session of claude-2 started for the team joins it.
+	hook := func(sid, agent string) {
+		body := map[string]any{"session_id": sid, "hook_event_name": "SessionStart", "cwd": "/w",
+			"phei": map[string]any{"agent": agent, "team": id, "proc": "box:" + sid}}
+		if code, out := api(t, http.MethodPost, srv.URL+"/api/hooks/claude-code", "tok-alice", body); code != http.StatusOK {
+			t.Fatalf("hook: %d %v", code, out)
+		}
+	}
+	hook("s2", "claude-2")
+	members := func() []string {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/teams", nil)
+		req.Header.Set("Authorization", "Bearer tok-alice") // agents may read
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var views []struct {
+			Team struct {
+				ID      string
+				Members []struct{ SessionID string }
+			}
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&views)
+		var out []string
+		for _, v := range views {
+			if v.Team.ID == id {
+				for _, m := range v.Team.Members {
+					out = append(out, m.SessionID)
+				}
+			}
+		}
+		return out
+	}
+	if got := members(); len(got) != 1 || got[0] != "cc-s2" {
+		t.Fatalf("members after the hook: %v", got)
+	}
+	// A session of claude-5 cannot be added; claude-3's can, and taken out.
+	hookAlone := func(sid, agent string) {
+		body := map[string]any{"session_id": sid, "hook_event_name": "SessionStart", "cwd": "/w", "phei": map[string]any{"agent": agent}}
+		api(t, http.MethodPost, srv.URL+"/api/hooks/claude-code", "tok-alice", body)
+	}
+	hookAlone("s5", "claude-5")
+	hookAlone("s3", "claude-3")
+	if code, _ := api(t, http.MethodPost, srv.URL+"/api/teams/"+id+"/members", "tok-admin", map[string]any{"session_id": "cc-s5"}); code != http.StatusForbidden {
+		t.Fatalf("non-member agent added: %d", code)
+	}
+	if code, _ := api(t, http.MethodPost, srv.URL+"/api/teams/"+id+"/members", "tok-admin", map[string]any{"session_id": "cc-s3"}); code != http.StatusOK {
+		t.Fatalf("add: %d", code)
+	}
+	if code, _ := api(t, http.MethodDelete, srv.URL+"/api/teams/"+id+"/members/cc-s3", "tok-admin", nil); code != http.StatusNoContent {
+		t.Fatalf("remove: %d", code)
+	}
+	if code, got := api(t, http.MethodPatch, srv.URL+"/api/teams/"+id, "tok-admin", map[string]any{"name": "store"}); code != http.StatusOK || got["name"] != "store" {
+		t.Fatalf("rename: %d %v", code, got)
+	}
+	if code, _ := api(t, http.MethodDelete, srv.URL+"/api/teams/"+id, "tok-alice", nil); code != http.StatusForbidden {
+		t.Fatalf("agent token deleted: %d", code)
+	}
+	if code, _ := api(t, http.MethodDelete, srv.URL+"/api/teams/"+id, "tok-admin", nil); code != http.StatusNoContent {
+		t.Fatalf("delete: %d", code)
+	}
+	if got := members(); len(got) != 0 {
+		t.Fatalf("after delete: %v", got)
 	}
 }

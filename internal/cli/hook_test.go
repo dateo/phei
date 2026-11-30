@@ -2,9 +2,11 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -82,5 +84,29 @@ func TestHookSendsAgent(t *testing.T) {
 	}
 	if !strings.Contains(gotBody, `"agent":"claude-2"`) {
 		t.Fatalf("body: %s", gotBody)
+	}
+}
+
+// TestHookSendsProc: the Claude process (the hook's parent, which /clear
+// keeps) goes along, so the human's team choices survive /clear.
+func TestHookSendsProc(t *testing.T) {
+	var gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer srv.Close()
+	t.Setenv(envPluginURL, srv.URL)
+	t.Setenv(envPluginToken, "tok")
+	cmd := hookCmd()
+	cmd.SetOut(io.Discard)
+	cmd.SetIn(strings.NewReader(`{"session_id":"s","hook_event_name":"PreToolUse"}`))
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	host, _ := os.Hostname()
+	if want := fmt.Sprintf(`"proc":"%s:%d"`, host, os.Getppid()); !strings.Contains(gotBody, want) {
+		t.Fatalf("body %s lacks %s", gotBody, want)
 	}
 }

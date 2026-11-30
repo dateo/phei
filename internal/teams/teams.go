@@ -75,6 +75,10 @@ type Team struct {
 	// away from it, and phei hands it on only when its session ends.
 	Pinned  string    `json:"pinned,omitempty"`
 	Created time.Time `json:"created"`
+	// Agents and LeaderAgent make a standing team (standing.go): the agents
+	// that may take part, and the one the human chose to lead.
+	Agents      []string `json:"agents,omitempty"`
+	LeaderAgent string   `json:"leaderAgent,omitempty"`
 }
 
 // Leader is the team's leading session, or "".
@@ -91,6 +95,7 @@ func (t Team) Leader() string {
 func (t *Team) clone() Team {
 	c := *t
 	c.Members = slices.Clone(t.Members)
+	c.Agents = slices.Clone(t.Agents)
 	return c
 }
 
@@ -170,8 +175,10 @@ type Manager struct {
 	bySession map[string]string // session → team
 	tasks     map[string]*Task
 	info      map[string]*Info
-	asked     map[string]bool // sessions phei asked the human to join a team
-	wake      chan struct{}   // closed and renewed when a task opens
+	asked     map[string]bool   // sessions phei asked the human to join a team
+	procOf    map[string]string // session → its Claude process (host:pid)
+	overrides map[string]string // Claude process → the human's team for it ("" none)
+	wake      chan struct{}     // closed and renewed when a task opens
 }
 
 // New returns a manager with the teams and tasks of store.
@@ -222,7 +229,7 @@ func (m *Manager) saveTeam(t *Team) {
 		return
 	}
 	var err error
-	if len(t.Members) == 0 {
+	if len(t.Members) == 0 && !t.Standing() {
 		err = m.store.DeleteTeam(t.ID)
 	} else {
 		err = m.store.PutTeam(*t)
@@ -316,6 +323,11 @@ func (m *Manager) Create(principal, sid, name string) (Team, error) {
 	if id, ok := m.bySession[sid]; ok {
 		return m.teams[id].clone(), fmt.Errorf("%w: already in team %s", ErrInvalid, id)
 	}
+	for _, t := range m.teams {
+		if t.Principal == principal && t.Standing() && name != "" && t.Name == name {
+			return Team{}, fmt.Errorf("%w: %s is a team the human made; ask them to add you", ErrInvalid, name)
+		}
+	}
 	return m.create(principal, sid, name, false).clone(), nil
 }
 
@@ -364,6 +376,17 @@ func RepoName(repo string) string {
 // Join adds sid to a team: the team named by team (its id or name), or the
 // team of the agent session with (made around it, led by it, if it has none).
 func (m *Manager) Join(principal, sid, team, with string, worker bool) (Team, error) {
+	t, err := m.join(principal, sid, team, with, worker)
+	if err == nil && t.Standing() && t.LeaderAgent != "" && !worker {
+		if mem := t.member(sid); mem != nil && mem.Agent == t.LeaderAgent {
+			m.pinLeaderAgent(t.ID) // the human's leader agent leads when it is there
+			t = m.team(t.ID)
+		}
+	}
+	return t, err
+}
+
+func (m *Manager) join(principal, sid, team, with string, worker bool) (Team, error) {
 	if _, ok := m.session(principal, sid); !ok {
 		return Team{}, fmt.Errorf("%w: session %q", ErrNotFound, sid)
 	}
@@ -379,10 +402,9 @@ func (m *Manager) Join(principal, sid, team, with string, worker bool) (Team, er
 	var t *Team
 	switch {
 	case team != "":
-		for _, x := range m.teams {
-			if x.Principal == principal && (x.ID == team || x.Name == team) {
-				t = x
-			}
+		t = m.find(principal, team)
+		if t == nil && teamID.MatchString(team) {
+			return Team{}, fmt.Errorf("%w: team %s (deleted?)", ErrNotFound, team)
 		}
 		if t == nil {
 			if !worker {
@@ -406,6 +428,10 @@ func (m *Manager) Join(principal, sid, team, with string, worker bool) (Team, er
 	default:
 		return Team{}, fmt.Errorf("%w: name a team or an agent session to join", ErrInvalid)
 	}
+	s, _ := m.session(principal, sid)
+	if !t.allows(s.Agent, worker) {
+		return Team{}, fmt.Errorf("%w: %s is not one of team %s's agents", ErrForbidden, s.Agent, t.Name)
+	}
 	m.add(t, sid, worker)
 	return t.clone(), nil
 }
@@ -422,7 +448,7 @@ func (m *Manager) Leave(sid string) {
 	led := t.Leader() == sid
 	t.Members = slices.DeleteFunc(t.Members, func(x Member) bool { return x.SessionID == sid })
 	delete(m.bySession, sid)
-	if len(t.Members) == 0 {
+	if len(t.Members) == 0 && !t.Standing() {
 		delete(m.teams, id)
 	}
 	m.saveTeam(t)
@@ -462,6 +488,9 @@ func (m *Manager) Lead(principal, sid, to string) (Team, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.teams[id] != t { // deleted meanwhile: do not save it back
+		return Team{}, fmt.Errorf("%w: team %s", ErrNotFound, id)
+	}
 	nm := t.member(next)
 	if nm == nil || nm.Worker {
 		return t.clone(), fmt.Errorf("%w: %s is no member that can lead", ErrInvalid, next)
@@ -591,6 +620,10 @@ func (m *Manager) elect(id string) {
 	}
 	m.mu.Lock()
 	tt := m.teams[id]
+	if tt == nil { // deleted meanwhile
+		m.mu.Unlock()
+		return
+	}
 	for i := range tt.Members {
 		tt.Members[i].Role = RoleMember
 		if tt.Members[i].SessionID == next {

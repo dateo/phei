@@ -80,6 +80,7 @@ func (h *ClaudeCode) SetTeams(m *teams.Manager) { h.teams = m }
 // local is what `phei hook` adds about the machine it runs on.
 type local struct {
 	Agent     string  `json:"agent"` // $PHEI_AGENT: the agent's name, e.g. claude-2
+	Proc      string  `json:"proc"`  // host:pid of the Claude process (kept across /clear)
 	Host      string  `json:"host"`
 	GitRoot   string  `json:"git_root"`
 	Repo      string  `json:"repo"`
@@ -95,6 +96,8 @@ type local struct {
 type input struct {
 	SessionID            string          `json:"session_id"`
 	Event                string          `json:"hook_event_name"`
+	Reason               string          `json:"reason"` // SessionEnd: clear, logout, prompt_input_exit, other
+	Source               string          `json:"source"` // SessionStart: startup, resume, clear, compact
 	Cwd                  string          `json:"cwd"`
 	Prompt               string          `json:"prompt"`
 	ToolName             string          `json:"tool_name"`
@@ -144,6 +147,9 @@ func (h *ClaudeCode) Handle(ctx context.Context, principal string, body []byte, 
 		}
 		delete(h.sessions, sid)
 		h.mu.Unlock()
+		if h.teams != nil {
+			h.teams.SessionEnded(sid, in.Reason) // leaves its team; /clear keeps the process's choices
+		}
 		h.b.CloseSession(sid)
 		return nil, nil
 	}
@@ -182,6 +188,7 @@ func (h *ClaudeCode) observe(in input, sid string) {
 	if h.teams == nil {
 		return
 	}
+	h.teams.SetProc(sid, in.Phei.Proc)
 	report := func(i *teams.Info) {
 		l := in.Phei
 		if l.Host != "" {
@@ -214,7 +221,16 @@ func (h *ClaudeCode) sessionStart(ctx context.Context, principal, sid string, in
 	if h.teams == nil || in.headless() {
 		return nil
 	}
-	if team := in.Phei.Team; team != "" {
+	team := in.Phei.Team
+	// Only a /clear continues a process the human chose a team for; a new
+	// process that got the same pid (its predecessor ended unseen) does not.
+	if choice, ok := h.teams.OverrideFor(in.Phei.Proc); ok && in.Source == "clear" {
+		team = choice // the human moved this Claude process; /clear keeps that
+		if team == "" {
+			return nil
+		}
+	}
+	if team != "" {
 		if t, err := h.teams.Join(principal, sid, team, "", false); err == nil {
 			return withContext("SessionStart", fmt.Sprintf("You were started for team %s through phei; you are its %s. "+
 				"See team_status for your peers, tasks and leader.", t.Name, roleOf(t, sid)))
