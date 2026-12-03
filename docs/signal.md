@@ -1,3 +1,17 @@
+---
+type: Channel
+title: "Signal"
+description: "The Signal plugin: messages from phei's own number through a signal-cli daemon, answers by reply or reaction, who may answer and how to set it up."
+tags: [channel, signal, signal-cli, plugin]
+status: stable
+timestamp: "2026-11-27T19:29:32Z"
+generated: {by: "human:czeumer", at: "2026-11-27T19:29:32Z"}
+sources:
+  - drivers/signal/driver.go
+  - drivers/signal/client.go
+  - cmd/phei-driver-signal/main.go
+---
+
 # Signal
 
 The `signal` plugin (`phei-driver-signal`) sends each person Signal messages from a number of
@@ -109,3 +123,9 @@ Tested against a simulated signal-cli daemon (JSON-RPC and event stream), and en
 phei. It has not yet run against a real signal-cli. It uses the `send` (including
 `editTimestamp`, `quoteTimestamp` and `quoteAuthor`) and `sendReaction` methods, and reads
 `dataMessage` with its `quote` and `reaction`.
+
+# Citations
+
+1. `drivers/signal/driver.go`: the driver.
+2. `drivers/signal/client.go`: the signal-cli JSON-RPC client.
+3. `cmd/phei-driver-signal/main.go`: the plugin binary.

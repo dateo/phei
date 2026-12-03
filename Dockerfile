@@ -52,6 +52,8 @@ FROM gcr.io/distroless/base-debian13:nonroot
 COPY --from=build /out/phei /usr/local/bin/phei
 COPY --from=build /out/plugins/ /usr/lib/phei/plugins/
 COPY --from=build --chown=nonroot:nonroot /out/data /var/lib/phei
+# The licence travels with the binaries (OSPS-LE-03.02).
+COPY LICENSE /usr/share/doc/phei/LICENSE
 WORKDIR /var/lib/phei
 VOLUME /var/lib/phei
 EXPOSE 7777

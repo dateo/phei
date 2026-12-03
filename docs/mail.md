@@ -1,3 +1,18 @@
+---
+type: Channel
+title: "Mail"
+description: "The mail plugin: questions and runs by e-mail over SMTP, answers by reply through IMAP, how replies are matched and how to set it up."
+tags: [channel, mail, smtp, imap, plugin]
+status: stable
+timestamp: "2026-11-27T19:18:37Z"
+generated: {by: "human:czeumer", at: "2026-11-27T19:18:37Z"}
+sources:
+  - drivers/mail/driver.go
+  - drivers/mail/compose.go
+  - drivers/mail/incoming.go
+  - cmd/phei-driver-mail/main.go
+---
+
 # Mail
 
 The `mail` plugin (`phei-driver-mail`) sends each person e-mail over SMTP: their agents'
@@ -107,3 +122,10 @@ mailboxes, the `outlook` channel of the [microsoft](microsoft.md) plugin is the 
 
 Tested against an SMTP server (go-smtp) and an in-memory IMAP server (go-imap), and end to end
 through phei with the plugin binary. It has not yet run against a real mail provider.
+
+# Citations
+
+1. `drivers/mail/driver.go`: the driver.
+2. `drivers/mail/compose.go`: the mails it sends.
+3. `drivers/mail/incoming.go`: matching replies to questions.
+4. `cmd/phei-driver-mail/main.go`: the plugin binary.

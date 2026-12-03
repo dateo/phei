@@ -1,3 +1,18 @@
+---
+type: Feature
+title: "Claude Code"
+description: "The phei plugin for Claude Code: its MCP tools and the hooks that report turns, hand over messages, stop Claude and ask permission prompts through phei."
+tags: [claude-code, plugin, hooks, mcp]
+status: stable
+timestamp: "2026-11-28T13:17:50Z"
+generated: {by: "human:czeumer", at: "2026-11-28T13:17:50Z"}
+sources:
+  - .claude-plugin/marketplace.json
+  - claude-plugin/hooks/hooks.json
+  - internal/hooks/claudecode.go
+  - internal/cli/hook.go
+---
+
 # Claude Code
 
 Any agent can use phei over MCP. For Claude Code, phei also comes as a
@@ -112,3 +127,10 @@ with `PHEI_URL` and `PHEI_TOKEN` in the environment for the hooks.
   ("Type something" in Claude's question dialog) is only possible there.
   A turn waiting on background work (a shell, a subagent) stays active until
   Claude stops again.
+
+# Citations
+
+1. `.claude-plugin/marketplace.json`: the plugin marketplace entry.
+2. `claude-plugin/hooks/hooks.json`: the hooks Claude Code calls.
+3. `internal/hooks/claudecode.go`: what each hook does.
+4. `internal/cli/hook.go`: the `phei hook` command the hooks run.

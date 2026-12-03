@@ -1,3 +1,17 @@
+---
+type: Channel
+title: "Web Push"
+description: "The built-in Web Push channel: encrypted browser push notifications for questions and runs, how to turn it on, answer, keep the keys and configure it."
+tags: [channel, webpush, notifications, vapid]
+status: stable
+timestamp: "2026-11-30T09:11:32Z"
+generated: {by: "human:czeumer", at: "2026-11-30T09:11:32Z"}
+sources:
+  - drivers/webpush/driver.go
+  - drivers/webpush/vapid.go
+  - drivers/webpush/encrypt.go
+---
+
 # Web Push
 
 The `webpush` channel is built into phei. It sends browser push notifications: your agents'
@@ -80,3 +94,9 @@ drivers:
     # offline.
     ttl: 24h
 ```
+
+# Citations
+
+1. `drivers/webpush/driver.go`: the channel.
+2. `drivers/webpush/vapid.go`: the VAPID key pair (RFC 8292).
+3. `drivers/webpush/encrypt.go`: payload encryption (RFC 8291).

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/dateo/phei/security/advisories/new
+    about: Privately, as a GitHub security advisory, not as a public issue (SECURITY.md).
+  - name: Documentation
+    url: https://github.com/dateo/phei/blob/main/docs/index.md
+    about: Every channel's setup, the Claude Code plugin, agent teams and the Docker image.

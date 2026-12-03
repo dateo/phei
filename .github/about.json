@@ -1,0 +1,21 @@
+{
+  "description": "phei is an MCP server that lets AI agents keep their humans informed and ask them things on a web inbox, the terminal, Teams, Outlook, Slack, Rocket.Chat, Matrix, mail, Signal, WhatsApp or any channel a plugin adds.",
+  "homepage": "",
+  "topics": [
+    "agent-teams",
+    "ai-agents",
+    "claude-code",
+    "go-plugin",
+    "golang",
+    "human-in-the-loop",
+    "matrix",
+    "mcp",
+    "mcp-server",
+    "microsoft-teams",
+    "multi-agent",
+    "notifications",
+    "signal",
+    "slack",
+    "whatsapp"
+  ]
+}

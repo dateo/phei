@@ -1,0 +1,70 @@
+header:
+  schema-version: 2.2.0
+  last-updated: '2026-12-03'
+  last-reviewed: '2026-12-03'
+  url: https://raw.githubusercontent.com/dateo/phei/main/security-insights.yml
+  comment: >
+    Security Insights for phei, a dateo open-source project at
+    github.com/dateo/phei.
+
+project:
+  name: phei
+  administrators:
+    - name: Carsten Zeumer
+      social: https://github.com/czeumer
+      primary: true
+  repositories:
+    - name: phei
+      url: https://github.com/dateo/phei
+      comment: The whole project - source, channel plugins, the Claude Code plugin, documentation and the issue tracker.
+  vulnerability-reporting:
+    reports-accepted: true
+    bug-bounty-available: false
+    policy: https://github.com/dateo/phei/blob/main/SECURITY.md
+    contact:
+      name: dateo security
+      email: info+security@dateo.io
+      primary: true
+    comment: >
+      Report privately to info+security@dateo.io or through a GitHub security advisory:
+      https://github.com/dateo/phei/security/advisories/new
+  documentation:
+    quickstart-guide: https://github.com/dateo/phei/blob/main/README.md#quick-start
+    detailed-guide: https://github.com/dateo/phei/blob/main/docs/index.md
+
+repository:
+  url: https://github.com/dateo/phei
+  status: active
+  accepts-change-request: true
+  accepts-automated-change-request: false
+  core-team:
+    - name: Carsten Zeumer
+      social: https://github.com/czeumer
+      primary: true
+  documentation:
+    contributing-guide: https://github.com/dateo/phei/blob/main/CONTRIBUTING.md
+    security-policy: https://github.com/dateo/phei/blob/main/SECURITY.md
+  license:
+    url: https://github.com/dateo/phei/blob/main/LICENSE
+    expression: Apache-2.0
+  release:
+    automated-pipeline: true
+    distribution-points:
+      - uri: https://github.com/dateo/phei/pkgs/container/phei
+        comment: >
+          The container image ghcr.io/dateo/phei for linux/amd64 and linux/arm64, built and pushed by
+          .github/workflows/ci.yml for main and version tags after the tests pass.
+      - uri: https://pkg.go.dev/github.com/dateo/phei
+        comment: The Go module, installed with go install github.com/dateo/phei@latest.
+  security:
+    tools:
+      - name: go vet
+        type: SAST
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: true
+          release: true
+        results: {}
+        comment: With gofmt and the tests under the race detector, on every push and pull request.
