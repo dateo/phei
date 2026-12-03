@@ -1,3 +1,19 @@
+---
+type: Feature
+title: "Agent teams"
+description: "How one user's agents form a team through phei, see each other's work and pressure, hand tasks to peers and workers, and follow a leader."
+tags: [teams, agents, tasks, leader]
+status: stable
+timestamp: "2026-11-30T09:26:40Z"
+generated: {by: "human:czeumer", at: "2026-11-30T09:26:40Z"}
+sources:
+  - internal/teams/teams.go
+  - internal/teams/standing.go
+  - internal/teams/spawn.go
+  - internal/cli/team.go
+  - examples/worker/
+---
+
 # Agent teams
 
 One person's agents can work together through phei: see what the others do and
@@ -276,3 +292,11 @@ may, as before.
   activity is rebuilt as agents report again.
 - Loops: an agent continues a finished turn for messages from peers at most
   eight times in a row in Claude Code; keep messages for things that matter.
+
+# Citations
+
+1. `internal/teams/teams.go`: teams, members, messages and tasks.
+2. `internal/teams/standing.go`: standing teams made by the user.
+3. `internal/teams/spawn.go`: sessions a leader starts on its team's agents.
+4. `internal/cli/team.go`: the `phei team` command.
+5. `examples/worker/`: the worker container example.

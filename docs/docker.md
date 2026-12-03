@@ -1,3 +1,16 @@
+---
+type: How-to
+title: "Docker"
+description: "How to run the phei image with every channel plugin: the config and state paths, a Compose file, own or signed plugins, Signal and building the image."
+tags: [docker, image, deployment]
+status: stable
+timestamp: "2026-11-28T13:17:50Z"
+generated: {by: "human:czeumer", at: "2026-11-28T13:17:50Z"}
+sources:
+  - Dockerfile
+  - .github/workflows/ci.yml
+---
+
 # Docker
 
 The image holds `phei` and every channel plugin in the repository: mail,
@@ -124,3 +137,8 @@ keys); for another architecture the build installs that architecture's gcc.
 On GitHub, `.github/workflows/ci.yml` builds the image once `go vet` and the
 tests pass, and pushes it to `ghcr.io/dateo/phei` for `main` and version
 tags.
+
+# Citations
+
+1. `Dockerfile`: the build and the distroless final stage.
+2. `.github/workflows/ci.yml`: the multi-platform build and the push to ghcr.io.

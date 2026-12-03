@@ -1,3 +1,19 @@
+---
+type: Channel
+title: "Teams and Outlook"
+description: "The Microsoft plugin: Adaptive Cards in Teams and Actionable Messages in Outlook through one Azure Bot, with the setup from app registration to phei's config."
+tags: [channel, teams, outlook, azure, plugin]
+status: stable
+timestamp: "2026-11-27T14:09:54Z"
+generated: {by: "human:czeumer", at: "2026-11-27T14:09:54Z"}
+sources:
+  - drivers/microsoft/driver.go
+  - drivers/microsoft/cards.go
+  - drivers/microsoft/auth.go
+  - drivers/microsoft/manifest.go
+  - cmd/phei-driver-microsoft/main.go
+---
+
 # Teams and Outlook
 
 The `microsoft` plugin (`phei-driver-microsoft`) serves two channels:
@@ -145,3 +161,11 @@ Optional settings:
 The plugin has been tested against a simulated Microsoft (tokens, signing keys, Bot Connector,
 Graph) and end to end through phei. It has not yet run against a real tenant. Expect the first
 setup to surface details worth fixing.
+
+# Citations
+
+1. `drivers/microsoft/driver.go`: the driver.
+2. `drivers/microsoft/cards.go`: the Adaptive Cards.
+3. `drivers/microsoft/auth.go`: checking Bot Framework tokens.
+4. `drivers/microsoft/manifest.go`: the Teams app manifest.
+5. `cmd/phei-driver-microsoft/main.go`: the plugin binary.

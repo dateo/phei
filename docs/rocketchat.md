@@ -1,3 +1,18 @@
+---
+type: Channel
+title: "Rocket.Chat"
+description: "The Rocket.Chat plugin: direct messages from a bot user, answers by reply, why there are no buttons, and how to set it up."
+tags: [channel, rocketchat, plugin]
+status: stable
+timestamp: "2026-11-27T14:42:15Z"
+generated: {by: "human:czeumer", at: "2026-11-27T14:42:15Z"}
+sources:
+  - drivers/rocketchat/driver.go
+  - drivers/rocketchat/rest.go
+  - drivers/rocketchat/realtime.go
+  - cmd/phei-driver-rocketchat/main.go
+---
+
 # Rocket.Chat
 
 The `rocketchat` plugin (`phei-driver-rocketchat`) sends each person direct messages from a
@@ -71,3 +86,10 @@ Tested against a simulated Rocket.Chat (REST and realtime API) and end to end th
 It has not yet run against a real server. It uses `dm.create`, `chat.sendMessage`,
 `chat.update`, `chat.react` and `chat.getMessage`, plus the realtime
 `stream-room-messages` subscription to `__my_messages__`.
+
+# Citations
+
+1. `drivers/rocketchat/driver.go`: the driver.
+2. `drivers/rocketchat/rest.go`: the REST calls.
+3. `drivers/rocketchat/realtime.go`: the realtime subscription.
+4. `cmd/phei-driver-rocketchat/main.go`: the plugin binary.

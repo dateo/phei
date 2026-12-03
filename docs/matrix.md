@@ -1,3 +1,19 @@
+---
+type: Channel
+title: "Matrix"
+description: "The Matrix plugin: direct messages from a bot account, answers by reaction or reply, setup, homeservers with MAS and optional end-to-end encryption."
+tags: [channel, matrix, encryption, plugin]
+status: stable
+timestamp: "2026-11-27T20:05:12Z"
+generated: {by: "human:czeumer", at: "2026-11-27T20:05:12Z"}
+sources:
+  - drivers/matrix/driver.go
+  - drivers/matrix/render.go
+  - drivers/matrix/crypto.go
+  - cmd/phei-driver-matrix/main.go
+  - hack/matrix-synapse.sh
+---
+
 # Matrix
 
 The `matrix` plugin (`phei-driver-matrix`) sends each person direct messages from a bot
@@ -272,3 +288,11 @@ eval "$(hack/matrix-synapse.sh)"     # a throwaway Synapse in Docker
 go test -race -tags goolm ./drivers/matrix/
 docker rm -f phei-synapse
 ```
+
+# Citations
+
+1. `drivers/matrix/driver.go`: the driver.
+2. `drivers/matrix/render.go`: the messages it sends.
+3. `drivers/matrix/crypto.go`: end-to-end encryption (build tag goolm).
+4. `cmd/phei-driver-matrix/main.go`: the plugin binary.
+5. `hack/matrix-synapse.sh`: the throwaway Synapse for the tests.

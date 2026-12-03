@@ -1,3 +1,18 @@
+---
+type: Channel
+title: "WhatsApp"
+description: "The WhatsApp plugin: messages from a business number through Meta's Cloud API, answers by button, list, reply or reaction, the 24-hour window and setup."
+tags: [channel, whatsapp, plugin]
+status: stable
+timestamp: "2026-11-27T19:41:04Z"
+generated: {by: "human:czeumer", at: "2026-11-27T19:41:04Z"}
+sources:
+  - drivers/whatsapp/driver.go
+  - drivers/whatsapp/api.go
+  - drivers/whatsapp/render.go
+  - cmd/phei-driver-whatsapp/main.go
+---
+
 # WhatsApp
 
 The `whatsapp` plugin (`phei-driver-whatsapp`) sends each person WhatsApp messages from a business
@@ -114,3 +129,10 @@ Tested against a simulated Graph API, with webhook calls going through phei's `/
 end to end. It has not yet run against Meta. It sends `text`, `interactive` (`button` and `list`),
 `reaction` and `template` messages, and reads `text`, `interactive`, `button` and `reaction`
 messages and the delivery `statuses`.
+
+# Citations
+
+1. `drivers/whatsapp/driver.go`: the driver.
+2. `drivers/whatsapp/api.go`: the Cloud API calls.
+3. `drivers/whatsapp/render.go`: the messages it sends.
+4. `cmd/phei-driver-whatsapp/main.go`: the plugin binary.

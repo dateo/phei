@@ -1,3 +1,18 @@
+---
+type: Channel
+title: "Slack"
+description: "The Slack plugin: direct messages from the phei app with buttons, menus and forms for answers, and how to set up the app."
+tags: [channel, slack, plugin]
+status: stable
+timestamp: "2026-11-27T14:48:55Z"
+generated: {by: "human:czeumer", at: "2026-11-27T14:48:55Z"}
+sources:
+  - drivers/slack/driver.go
+  - drivers/slack/blocks.go
+  - drivers/slack/socket.go
+  - cmd/phei-driver-slack/main.go
+---
+
 # Slack
 
 The `slack` plugin (`phei-driver-slack`) sends each person direct messages from the phei app,
@@ -96,3 +111,10 @@ marks sensitive are sent there in full.
 
 Tested against a simulated Slack (Web API and Socket Mode) and end to end through phei. It has
 not yet run against a real workspace.
+
+# Citations
+
+1. `drivers/slack/driver.go`: the driver.
+2. `drivers/slack/blocks.go`: the Block Kit messages and forms.
+3. `drivers/slack/socket.go`: Socket Mode.
+4. `cmd/phei-driver-slack/main.go`: the plugin binary.
