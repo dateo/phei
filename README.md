@@ -530,6 +530,13 @@ Next:
 
 - running the channel drivers against the real services
 
+## Contributing and reporting bugs
+
+Report a bug with the [bug report template](https://github.com/dateo/phei/issues/new?template=bug_report.yml);
+[CONTRIBUTING.md](CONTRIBUTING.md) says what to include and how to propose a
+change. Security problems go to a private advisory, not an issue: see
+[SECURITY.md](SECURITY.md).
+
 ## License
 
 [Apache License 2.0](LICENSE)

@@ -1,0 +1,51 @@
+name: Bug report
+description: phei does something wrong, a channel misbehaves, a tool call or a command fails.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. Security problems do not belong here: report them privately, see SECURITY.md.
+        Remove tokens, secrets, addresses and names you do not want public from anything you paste.
+  - type: input
+    id: version
+    attributes:
+      label: phei version
+      description: The output of `phei version`, or the image tag.
+      placeholder: "dev (go install), or ghcr.io/dateo/phei:main"
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: How phei runs
+      description: "`phei serve`, `phei serve --stdio`, the Docker image; the operating system."
+      placeholder: Docker image on Debian 13, behind a TLS proxy
+    validations:
+      required: true
+  - type: input
+    id: channel
+    attributes:
+      label: Channel and agent
+      description: The channel or plugin involved, and the agent that talks to phei.
+      placeholder: matrix (with encryption); Claude Code 2.1.332 with the phei plugin
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: The steps, the tool call or command, the error or the wrong behaviour.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Logs and config
+      description: phei's log lines around it, and the relevant part of `phei.yaml` (without secrets).
+      render: text
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Since when it happens, whether an earlier version worked, screenshots.
