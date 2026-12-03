@@ -2,12 +2,11 @@
 
 # phei
 
-**phei** lets AI agents keep their humans informed and ask them things, wherever
-those humans are: a web inbox, the terminal, Teams, Outlook, Slack, Rocket.Chat,
-Matrix, mail, Signal, WhatsApp, or any channel a plugin adds.
+phei is an MCP server that lets AI agents keep their humans informed and ask them things on a web inbox, the terminal, Teams, Outlook, Slack, Rocket.Chat, Matrix, mail, Signal, WhatsApp or any channel a plugin adds.
 
-It is an [MCP](https://modelcontextprotocol.io) server written in Go. One phei
-serves many agent sessions for many users at once.
+It speaks the [Model Context Protocol](https://modelcontextprotocol.io) and is
+written in Go. One phei serves many agent sessions for many users at once. The
+[documentation](docs/index.md) covers each channel and feature in detail.
 
 ## The name
 
@@ -50,12 +49,23 @@ either answers with the agent's `default` or reports `expired`.
 
 ## Many sessions, many users
 
-```
- claude-code ──┐                      ┌── inbox (web, TUI)
- cursor ───────┤  alice's token       ├── teams / outlook
- codex ────────┤ ───────────►  phei  ─┼── slack, rocket.chat, matrix
- a CI agent ───┘  bob's token         ├── mail
-                                      └── signal, whatsapp, plugins …
+```mermaid
+flowchart LR
+    subgraph agents["agents, each with its user's token (alice's, bob's …)"]
+        cc[claude-code]
+        cursor
+        codex
+        ci[a CI agent]
+    end
+    subgraph channels["channels"]
+        inbox["inbox (web, TUI)"]
+        ms["teams / outlook"]
+        chat["slack, rocket.chat, matrix"]
+        mail
+        more["signal, whatsapp, plugins …"]
+    end
+    agents -- "MCP + bearer token" --> phei
+    phei --> inbox & ms & chat & mail & more
 ```
 
 - **Over streamable HTTP** (`phei serve`), every agent connects to `/mcp` with a
