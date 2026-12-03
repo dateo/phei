@@ -4,7 +4,7 @@ title: "Docker"
 description: "How to run the phei image with every channel plugin: the config and state paths, a Compose file, own or signed plugins, Signal and building the image."
 tags: [docker, image, deployment]
 status: stable
-timestamp: "2026-11-28T13:17:50Z"
+timestamp: "2026-12-03T10:00:00Z"
 generated: {by: "human:czeumer", at: "2026-11-28T13:17:50Z"}
 sources:
   - Dockerfile
@@ -24,6 +24,7 @@ linux/arm64 on [distroless](https://github.com/GoogleContainerTools/distroless)
 | `/etc/phei/phei.yaml` | the config; mount yours here (read-only is fine) |
 | `/var/lib/phei` | state: `phei.db`, and e.g. Matrix's encryption store. A volume |
 | `/usr/lib/phei/plugins` | the plugins that come with the image |
+| `/usr/share/doc/phei/LICENSE` | the Apache License 2.0 that phei is distributed under |
 | port `7777` | MCP (`/mcp`), the web inbox and drivers' inbound endpoints |
 
 The image starts `phei serve --config /etc/phei/phei.yaml`. phei starts only
