@@ -8,6 +8,8 @@ advisories, not in a public issue, pull request or discussion:
 **<https://github.com/dateo/phei/security/advisories/new>**
 (the repository's *Security* tab → *Report a vulnerability*)
 
+If you cannot use GitHub, e-mail **<info+security@dateo.io>** instead.
+
 Only the maintainers see the report. Please include:
 
 - the phei version (`phei version`, or the image tag) and how it runs:
@@ -22,7 +24,7 @@ Only the maintainers see the report. Please include:
 
 | Who | Role | Contact |
 |---|---|---|
-| Carsten Zeumer ([czeumer](https://github.com/czeumer)) | maintainer | GitHub security advisory (above) |
+| dateo security | security contact | <info+security@dateo.io>, or a GitHub security advisory (above) |
 
 ## What happens next
 
