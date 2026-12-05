@@ -206,7 +206,7 @@ func (h *ClaudeCode) observe(in input, sid string) {
 			i.State, i.Activity = teams.StateWorking, "thinking about: "+clip(firstLine(in.Prompt), 80)
 		case "PreToolUse":
 			i.State, i.Activity = teams.StateWorking, describe(in.ToolName, in.ToolInput)
-		case "Stop":
+		case "Stop", "StopFailure": // StopFailure: the turn ended in an API error; a usage limit then marks it limited
 			i.State, i.Activity = teams.StateIdle, ""
 		}
 	}

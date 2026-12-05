@@ -460,6 +460,16 @@ func TestHooksInATeam(t *testing.T) {
 	if r := f.run(run); r.Status != broker.RunFailure {
 		t.Fatalf("run after the limit: %+v", r)
 	}
+	if in := tm.InfoOf("cc-s1"); in.State != teams.StateLimited || in.Activity != "" {
+		t.Fatalf("info after the limit: %+v", in)
+	}
+
+	// Any other API error (the network is gone) leaves the session idle, not working.
+	f.startTurn("Offline")
+	f.event("StopFailure", map[string]any{"error": "unknown", "error_details": "EAI_AGAIN"}, 0)
+	if in := tm.InfoOf("cc-s1"); in.State != teams.StateIdle || in.Activity != "" {
+		t.Fatalf("info after an API error: %+v", in)
+	}
 
 	f.startTurn("Again")
 	if _, err := tm.Message("lead", "cc-s1", broker.MsgStop, ""); err != nil {
