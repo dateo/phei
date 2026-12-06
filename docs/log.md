@@ -2,6 +2,8 @@
 
 ## 2026-12-06
 
+* **Update**: [Agent teams](agent-teams.md): which repository `team_spawn` uses. `phei hook` now looks it up after a Bash command and at the end of a turn too, not only at the session's start and on a prompt, so a leader that changed into the repository (in a `/goal` turn without a prompt, or after a phei restart) can spawn.
+
 * **Update**: [Claude Code](claude-code.md): a session that sends hook events after its `SessionEnd` (`claude --resume`, or another process of the same session) counts as running again. Before, it stayed closed for good, so it could not be added back to a team ("no running agent session").
 
 ## 2026-12-03

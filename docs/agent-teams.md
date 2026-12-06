@@ -228,6 +228,10 @@ the team's agents with `team_spawn` (`agent`, `title`, `instructions`): on
 another Claude account, if that agent has its own login. phei makes a task of
 it and asks the **spawner** (below) to start the session, in a new git worktree
 of the leader's repository on a branch of its own; the leader merges. The
+leader's repository is the one its folder is in, as `phei hook` last saw it:
+at the session's start, a prompt, a Bash command (a `cd`) or the end of a turn.
+A leader that started in a parent folder and changed into the repository can
+spawn once one of these came. The
 session runs like any other (its terminal, its permission prompts, your
 inbox), joins the team with `$PHEI_TEAM` and works on its task (`$PHEI_TASK`).
 Its result reaches the leader as a `from_agents` message of kind `result`.

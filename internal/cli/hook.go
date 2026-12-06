@@ -69,9 +69,7 @@ func withLocal(body []byte) []byte {
 	// it, so phei can keep the human's team choices for the process.
 	l["proc"] = fmt.Sprintf("%s:%d", l["host"], os.Getppid())
 	l["load1"], l["mem_free_mb"] = hostLoad()
-	switch ev["hook_event_name"] {
-	case "SessionStart", "UserPromptSubmit":
-		// Only where the session may have moved; git costs a few ms.
+	if mayHaveMoved(ev) {
 		if cwd, _ := ev["cwd"].(string); cwd != "" {
 			for k, v := range gitInfo(cwd) {
 				l[k] = v
@@ -84,6 +82,21 @@ func withLocal(body []byte) []byte {
 		return body
 	}
 	return out
+}
+
+// mayHaveMoved tells the events after which the session may work in another
+// folder, so the hook looks up its repository (git costs a few ms, so not on
+// every hook): its start, a prompt, a Bash command (a cd), and the end of a
+// turn. A /goal turn starts without a prompt, and a phei restart forgets the
+// repository until one of these comes.
+func mayHaveMoved(ev map[string]any) bool {
+	switch ev["hook_event_name"] {
+	case "SessionStart", "UserPromptSubmit", "Stop":
+		return true
+	case "PostToolUse":
+		return ev["tool_name"] == "Bash"
+	}
+	return false
 }
 
 // runHook forwards one event and returns what Claude Code should read.
