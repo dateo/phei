@@ -90,7 +90,10 @@ func New(cfg *config.Config, drivers Drivers, link LinkFunc, log *slog.Logger) *
 	return b
 }
 
-// OpenSession registers (or touches) an agent session of principal.
+// OpenSession registers (or touches) an agent session of principal. A closed
+// session that is touched again is open again: claude --resume continues a
+// session id in a new process, and so does a second process of the same
+// session whose first one ended (each sends its own SessionEnd).
 func (b *Broker) OpenSession(id, principal, agent string) (*Session, error) {
 	if b.cfg.User(principal) == nil {
 		return nil, fmt.Errorf("%w: unknown user %q", ErrForbidden, principal)
@@ -109,6 +112,7 @@ func (b *Broker) OpenSession(id, principal, agent string) (*Session, error) {
 	if agent != "" {
 		s.Agent = agent
 	}
+	s.Closed = false
 	s.LastSeen = now
 	cp := *s
 	return &cp, nil

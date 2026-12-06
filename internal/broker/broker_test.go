@@ -86,6 +86,37 @@ func eventually(t *testing.T, cond func() bool) {
 	}
 }
 
+// A session id that comes back after SessionEnd (claude --resume, or a second
+// process of the session whose first one ended) is open again.
+func TestOpenSessionReopensAClosedSession(t *testing.T) {
+	b, _ := setup(t)
+	stored := func() (Session, bool) {
+		for _, s := range b.Sessions("alice") {
+			if s.ID == "cc-1" {
+				return s, true
+			}
+		}
+		return Session{}, false
+	}
+	if _, err := b.OpenSession("cc-1", "alice", "claude-2"); err != nil {
+		t.Fatal(err)
+	}
+	b.CloseSession("cc-1")
+	if s, ok := stored(); !ok || !s.Closed {
+		t.Fatalf("after close: %+v %v", s, ok)
+	}
+	s, err := b.OpenSession("cc-1", "alice", "claude-2")
+	if err != nil || s.Closed {
+		t.Fatalf("touched again: %+v %v", s, err)
+	}
+	if s, ok := stored(); !ok || s.Closed {
+		t.Fatalf("stored: %+v %v", s, ok)
+	}
+	if _, err := b.OpenSession("cc-1", "bob", "x"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("another user may not reopen it: %v", err)
+	}
+}
+
 func TestSessionsAreIsolatedByUser(t *testing.T) {
 	b, _ := setup(t)
 	ctx := context.Background()
