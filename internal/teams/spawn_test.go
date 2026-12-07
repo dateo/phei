@@ -289,6 +289,38 @@ func TestOpenApprovalsFailAfterARestart(t *testing.T) {
 	}
 }
 
+// The approval question of a spawn that failed with a restart stays in the
+// user's inbox otherwise, where a yes starts nothing: nobody awaits it.
+func TestOrphanedApprovalsAreCancelledAfterARestart(t *testing.T) {
+	b, m, team, _ := spawnTeam(t, "")
+	if _, err := m.Spawn("alice", "lead", "claude-2", "review", "do it"); err != nil {
+		t.Fatal(err)
+	}
+	q := approval(t, b)
+	other, err := b.Ask(context.Background(), "lead", broker.AskRequest{Prompt: "a leader's own question", Kind: "confirm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// After a restart: a new manager, the broker's questions restored.
+	m2, err := New(b, nil, m.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t2 := m.team(team.ID)
+	m2.teams[team.ID] = &t2
+	if n := m2.CancelOrphanedApprovals(context.Background()); n != 1 {
+		t.Fatalf("cancelled %d, want 1", n)
+	}
+	open := map[string]bool{}
+	qs, _ := b.Inbox("alice")
+	for _, x := range qs {
+		open[x.ID] = true
+	}
+	if open[q.ID] || !open[other.ID] {
+		t.Fatalf("open after the restart: %v (approval %s, own question %s)", open, q.ID, other.ID)
+	}
+}
+
 // Review fix: the leader frees a place by cancelling a spawned task.
 func TestLeaderCancelsASpawnedTask(t *testing.T) {
 	_, m, _, _ := spawnTeam(t, SpawnFree) // Max 2

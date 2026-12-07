@@ -363,6 +363,9 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user, listen string)
 			st.Close()
 			return err
 		}
+		if n := tm.CancelOrphanedApprovals(ctx); n > 0 {
+			log.Info("withdrew spawn approvals left open by the restart", "count", n)
+		}
 	}
 	defer b.Close()
 

@@ -239,7 +239,9 @@ Its result reaches the leader as a `from_agents` message of kind `result`.
 - **Asked first, or free.** A team's `spawn.mode` is `ask` (the default) or
   `free`. With `ask`, you get a question first; only your yes starts the
   session. The question is yours: no leader can answer or forward it. No
-  answer within 24 hours, or a phei restart meanwhile, counts as no.
+  answer within 24 hours, or a phei restart meanwhile, counts as no; the
+  restart also withdraws the question from your inbox, and the leader has to
+  ask again.
 - **A limit.** `spawn.max` (default 3, at most 20) counts the team's spawned
   tasks that are unfinished, approvals still open included. A place is free
   again when its task is done, failed or cancelled (`team_task cancel` by the
