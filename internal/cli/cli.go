@@ -327,6 +327,7 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user, listen string)
 		return err
 	}
 	b.OnSessionClose(tm.SessionClosed)
+	b.SetTeamSessions(tm.InTeam)
 	if sp := cfg.Spawner; sp != nil {
 		tm.Spawner = teams.HTTPSpawner(sp.URL, sp.Token, &http.Client{Timeout: time.Minute})
 	}

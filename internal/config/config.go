@@ -122,7 +122,13 @@ type Route struct {
 	Events []string `yaml:"events"`
 	// MinUrgency skips anything below low, normal, high.
 	MinUrgency string `yaml:"min_urgency"`
+	// TeamRuns false leaves out the runs of sessions in a team (their turns
+	// are the team's business, a phone needn't show them). Default true.
+	TeamRuns *bool `yaml:"team_runs"`
 }
+
+// LeavesOutTeamRuns tells a route with team_runs: false.
+func (r Route) LeavesOutTeamRuns() bool { return r.TeamRuns != nil && !*r.TeamRuns }
 
 // Load reads and checks a config file.
 func Load(path string) (*Config, error) {

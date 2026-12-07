@@ -289,6 +289,25 @@ teams, move sessions and choose leaders; the user's other tokens (their
 agents') may only read teams. Without `admin_sha256`, every token of the user
 may, as before.
 
+## Keeping a team's turns off your phone
+
+Every turn of a session is a run, and a team's sessions take many turns
+between them: the leader polling, spawned sessions working, messages back and
+forth. To keep those off a channel, give its route `team_runs: false`:
+
+```yaml
+routes:
+  - driver: inbox
+  - driver: webpush
+    events: [ask, end]
+    team_runs: false
+```
+
+The runs of sessions that are members of a team then skip that route; the
+inbox still lists them. Questions are not runs: what a team asks you (a spawn
+approval, a question the leader forwards, the leader's own) still comes.
+Without the option, a route gets team runs as before.
+
 ## Limits
 
 - A Claude Code session waiting at its prompt can't be pushed into: it gets

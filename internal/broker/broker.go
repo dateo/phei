@@ -40,6 +40,7 @@ type Broker struct {
 
 	mu        sync.Mutex
 	onClose   []func(id string)
+	inTeam    func(sessionID string) bool
 	sessions  map[string]*Session
 	runs      map[string]*run
 	questions map[string]*question
@@ -152,6 +153,14 @@ func (b *Broker) OnSessionClose(f func(id string)) {
 	b.onClose = append(b.onClose, f)
 }
 
+// SetTeamSessions has the broker ask f whether a session is in a team: its
+// runs stay off routes with team_runs: false. Set once, before sessions come.
+func (b *Broker) SetTeamSessions(f func(sessionID string) bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.inTeam = f
+}
+
 // Sessions lists the sessions of principal, or all with principal "".
 func (b *Broker) Sessions(principal string) []Session {
 	b.mu.Lock()
@@ -195,7 +204,7 @@ func (b *Broker) StartRun(ctx context.Context, sessionID, title, summary, urgenc
 	b.mu.Unlock()
 
 	b.publish(view.Principal, Event{Type: EvRunStarted, Run: &view})
-	b.notify(r, driver.EventStart, b.runDelivery(view, driver.EventStart))
+	b.notify(r, view, driver.EventStart, b.runDelivery(view, driver.EventStart))
 	return view, nil
 }
 
@@ -268,7 +277,7 @@ func (b *Broker) sendProgress(r *run, view RunView) {
 				b.log.Warn("progress update failed", "driver", del.driver, "run", view.ID, "err", err)
 			}
 		}
-		for _, rt := range b.routes(view.Principal, driver.EventProgress, "", view.Urgency) {
+		for _, rt := range b.runRoutes(view, driver.EventProgress, "") {
 			if edited[rt.Driver] || !slices.Contains(rt.Events, driver.EventProgress) {
 				continue
 			}
@@ -344,7 +353,7 @@ func (b *Broker) finishRun(r *run, status, summary string) error {
 			}
 			_ = drv.Close(context.Background(), del.ref, driver.Close{Outcome: driver.OutcomeEnded})
 		}
-		for _, rt := range b.routes(view.Principal, driver.EventEnd, status, view.Urgency) {
+		for _, rt := range b.runRoutes(view, driver.EventEnd, status) {
 			if !handled[rt.Driver] {
 				b.deliverRun(r, rt.Driver, d)
 			}
@@ -380,10 +389,11 @@ func (b *Broker) runDelivery(v RunView, event string) driver.Delivery {
 	}
 }
 
-// notify sends a run's start to every immediate route of its principal.
-func (b *Broker) notify(r *run, event string, d driver.Delivery) {
+// notify sends a run's start to every immediate route of its principal. view
+// is r as it started: r itself changes under b.mu meanwhile.
+func (b *Broker) notify(r *run, view RunView, event string, d driver.Delivery) {
 	b.async(&r.out, func() {
-		for _, rt := range b.routes(r.Principal, event, "", d.Urgency) {
+		for _, rt := range b.runRoutes(view, event, "") {
 			b.deliverRun(r, rt.Driver, d)
 		}
 	})
@@ -429,6 +439,18 @@ func (b *Broker) addressed(d driver.Delivery, name string) driver.Delivery {
 // at urgency. status qualifies end events ("end:failure").
 func (b *Broker) routes(principal, event, status, urgency string) []config.Route {
 	return b.matchRoutes(principal, event, status, urgency, func(r config.Route) bool { return r.After == 0 })
+}
+
+// runRoutes are a run's immediate routes; a run of a team session skips
+// those that leave team runs out.
+func (b *Broker) runRoutes(v RunView, event, status string) []config.Route {
+	b.mu.Lock()
+	inTeam := b.inTeam
+	b.mu.Unlock()
+	team := inTeam != nil && inTeam(v.SessionID)
+	return b.matchRoutes(v.Principal, event, status, v.Urgency, func(r config.Route) bool {
+		return r.After == 0 && !(team && r.LeavesOutTeamRuns())
+	})
 }
 
 func (b *Broker) matchRoutes(principal, event, status, urgency string, keep func(config.Route) bool) []config.Route {

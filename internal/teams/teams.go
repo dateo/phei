@@ -246,6 +246,14 @@ func New(b *broker.Broker, store Store, log *slog.Logger) (*Manager, error) {
 	return m, nil
 }
 
+// InTeam tells whether session sid is a member of a team.
+func (m *Manager) InTeam(sid string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.bySession[sid]
+	return ok
+}
+
 func newID(prefix string) string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
