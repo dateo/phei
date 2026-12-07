@@ -2,6 +2,7 @@
 
 ## 2026-12-07
 
+* **Update**: [Agent teams](agent-teams.md): the spawn request carries the task's title, so the spawner can name the session after it.
 * **Update**: [Agent teams](agent-teams.md): a route with `team_runs: false` leaves out the runs (turns) of team sessions, so a phone gets the team's questions but not every turn.
 * **Update**: [Agent teams](agent-teams.md): a phei restart withdraws the spawn approvals it failed. Before, they stayed in the inbox, and a yes started nothing.
 

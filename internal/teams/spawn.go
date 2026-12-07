@@ -67,6 +67,8 @@ type SpawnRequest struct {
 	Task   string `json:"task"`
 	Prompt string `json:"prompt"`
 	Root   string `json:"root"`
+	// Title is the task's title: the stack names the session after it.
+	Title string `json:"title,omitempty"`
 }
 
 // SpawnFunc starts the session; an error means it was not started.
@@ -222,7 +224,8 @@ func (m *Manager) startSpawn(id string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	err := m.Spawner(ctx, SpawnRequest{Agent: task.SpawnAgent, Team: task.TeamID, Task: task.ID, Prompt: spawnPrompt(task, m.Label(task.From)), Root: task.Root})
+	err := m.Spawner(ctx, SpawnRequest{Agent: task.SpawnAgent, Team: task.TeamID, Task: task.ID, Prompt: spawnPrompt(task, m.Label(task.From)), Root: task.Root,
+		Title: task.Title})
 	if err != nil {
 		m.failSpawn(id, "the session could not be started: "+err.Error())
 		return

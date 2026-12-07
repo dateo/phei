@@ -267,9 +267,10 @@ spawner:
   token_env: PHEI_SPAWN_TOKEN   # sent as bearer
 ```
 
-phei POSTs `{"agent", "team", "task", "prompt", "root"}`: start a session of
+phei POSTs `{"agent", "team", "task", "prompt", "root", "title"}`: start a session of
 `agent` with `$PHEI_TEAM=team` and `$PHEI_TASK=task`, in a new worktree of the
-repository at `root`, with `prompt` as its first message. Any 2xx means
+repository at `root`, with `prompt` as its first message, named `title` (the
+task's title). Any 2xx means
 started. Without a spawner, `team_spawn` answers that this phei cannot start
 sessions. Give the token to phei and the spawner only, not to agents.
 

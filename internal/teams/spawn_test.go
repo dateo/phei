@@ -141,6 +141,7 @@ func TestSpawnFreeStartsTheSessionAtOnce(t *testing.T) {
 	eventually(t, "spawner not called", func() bool { return len(f.calls()) == 1 })
 	got := f.calls()[0]
 	if got.Agent != "claude-2" || got.Team != team.ID || got.Task != task.ID || got.Root != "/src/shop" ||
+		got.Title != "Fix the tests" || // the session is named after its task
 		!strings.Contains(got.Prompt, "Make go test pass.") || !strings.Contains(got.Prompt, task.ID) {
 		t.Fatalf("request: %+v", got)
 	}
