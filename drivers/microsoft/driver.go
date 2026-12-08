@@ -318,7 +318,7 @@ func mailQuestion(del driver.Delivery) string {
 		sb.WriteString("</ul>")
 	}
 	if del.AnswerURL != "" {
-		sb.WriteString(`<p><a href="` + html.EscapeString(del.AnswerURL) + `" style="display:inline-block;padding:8px 16px;background:#2f6fde;color:#fff;border-radius:6px;text-decoration:none">Answer in phei</a></p>`)
+		sb.WriteString(`<p><a href="` + html.EscapeString(del.AnswerURL) + `" style="display:inline-block;padding:8px 16px;background:#1f5fd1;color:#ffffff;border-radius:6px;text-decoration:none">Answer in phei</a></p>`)
 	}
 	return sb.String()
 }

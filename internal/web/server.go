@@ -135,6 +135,9 @@ func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler
 	index := func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, sub, "index.html") }
 	mux.HandleFunc("GET /{$}", index)
 	mux.HandleFunc("GET /q/{id}", index)
+	// The dateo tokens and IBM Plex (from @dateo/tokens, scripts/dateo-tokens.sh).
+	dateo, _ := fs.Sub(sub, "dateo")
+	mux.Handle("GET /dateo/", http.StripPrefix("/dateo/", http.FileServerFS(dateo)))
 	return mux
 }
 

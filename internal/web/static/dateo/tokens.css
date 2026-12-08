@@ -1,0 +1,219 @@
+/* dateo Design System tokens: generated from tokens.json, do not edit by hand. */
+:root, [data-theme="light"] {
+  --bg-page: #f4f6f9;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eef1f5;
+  --bg-sunken: #e6eaf0;
+  --bg-hover: #eaf0f8;
+  --bg-selected: #e2ecfc;
+  --border: #dbe0e7;
+  --border-strong: #aeb7c4;
+  --control-border: #7c8696;
+  --fg: #121823;
+  --fg-muted: #465163;
+  --fg-subtle: #5f6a7b;
+  --brand: #1f5fd1;
+  --brand-hover: #184ea9;
+  --brand-ink: #ffffff;
+  --brand-soft: #e5eefc;
+  --success: #1b7a44;
+  --success-soft: #e4f4ea;
+  --warning: #9a5800;
+  --warning-soft: #fcf1dd;
+  --danger: #c0302a;
+  --danger-soft: #fce9e7;
+  --verdict-allow: var(--success);
+  --verdict-block: var(--danger);
+  --verdict-reject: #b5470b;
+  --verdict-inspect: #6a3fb8;
+  --focus: var(--brand);
+  --nav-bg: #0f1724;
+  --nav-fg: #c5cedb;
+  --nav-fg-active: #ffffff;
+  --nav-hover: #1b2536;
+  --nav-section: #8794a8;
+  --chart-1: #1f5fd1;
+  --chart-2: #0f9384;
+  --chart-3: #d17b00;
+  --chart-4: #b83d84;
+  --chart-5: #5a6fd6;
+  --chart-6: #5c8a22;
+  --chart-7: #c4573a;
+  --chart-8: #7b8798;
+  --chart-grid: #e6eaf0;
+  --figure-ground: #ffffff;
+  --figure-ink: #121823;
+  --qr-ground: var(--figure-ground);
+  --shadow-sm: 0 1px 2px rgba(16,24,40,0.06);
+  --shadow-md: 0 4px 12px rgba(16,24,40,0.10), 0 1px 3px rgba(16,24,40,0.08);
+  --shadow-lg: 0 16px 40px rgba(16,24,40,0.18);
+  --scrim: rgba(15,23,36,0.28);
+}
+[data-theme="dark"] {
+  --bg-page: #0d121c;
+  --bg-surface: #141a26;
+  --bg-subtle: #1a2130;
+  --bg-sunken: #0a0e16;
+  --bg-hover: #1e2738;
+  --bg-selected: #1b2c4b;
+  --border: #283143;
+  --border-strong: #3e4a60;
+  --control-border: #6a778e;
+  --fg: #e8ecf2;
+  --fg-muted: #b3bdcb;
+  --fg-subtle: #8d98aa;
+  --brand: #5c95f2;
+  --brand-hover: #7eabf5;
+  --brand-ink: #0a1222;
+  --brand-soft: #18294a;
+  --success: #4cc27f;
+  --success-soft: #123222;
+  --warning: #e5a740;
+  --warning-soft: #3a2a10;
+  --danger: #f2726a;
+  --danger-soft: #3d1816;
+  --verdict-allow: var(--success);
+  --verdict-block: var(--danger);
+  --verdict-reject: #f0915a;
+  --verdict-inspect: #a98bf0;
+  --focus: var(--brand);
+  --nav-bg: #090d15;
+  --nav-fg: #c5cedb;
+  --nav-fg-active: #ffffff;
+  --nav-hover: #151d2b;
+  --nav-section: #7a879b;
+  --chart-1: #5c95f2;
+  --chart-2: #3cc7b4;
+  --chart-3: #f0a536;
+  --chart-4: #e27ab8;
+  --chart-5: #8fa0f0;
+  --chart-6: #93c45a;
+  --chart-7: #ee8c70;
+  --chart-8: #9aa6b8;
+  --chart-grid: #222b3b;
+  --figure-ground: #ffffff;
+  --figure-ink: #121823;
+  --qr-ground: var(--figure-ground);
+  --shadow-sm: 0 1px 2px rgba(0,0,0,0.4);
+  --shadow-md: 0 4px 12px rgba(0,0,0,0.5);
+  --shadow-lg: 0 16px 40px rgba(0,0,0,0.6);
+  --scrim: rgba(0,0,0,0.5);
+}
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-pill: 999px;
+  --control-h: 32px;
+  --control-h-sm: 28px;
+  --row-h: 40px;
+  --row-h-compact: 32px;
+  --sidebar-w: 248px;
+  --topbar-h: 52px;
+  --sheet-w: 560px;
+  --content-max: 1600px;
+  --target-min: 24px;
+  --target-touch: 44px;
+  --marker-w: 3px;
+  --bottomnav-h: 56px;
+  --row-h-touch: 48px;
+  --font-size-input-touch: 16px;
+  --font-size-page-title: 22px;
+  --line-height-page-title: 28px;
+  --font-size-section-title: 16px;
+  --line-height-section-title: 24px;
+  --font-size-object-title: 18px;
+  --line-height-object-title: 24px;
+  --font-size-body: 14px;
+  --line-height-body: 20px;
+  --font-size-table: 13px;
+  --line-height-table: 18px;
+  --font-size-label: 13px;
+  --line-height-label: 18px;
+  --font-size-caption: 12px;
+  --line-height-caption: 16px;
+  --font-size-kpi: 28px;
+  --line-height-kpi: 32px;
+  --font-size-data: 12.5px;
+  --line-height-data: 18px;
+  --font-size-wall-caption: 18px;
+  --line-height-wall-caption: 24px;
+  --font-size-wall-body: 20px;
+  --line-height-wall-body: 28px;
+  --font-size-wall-title: 32px;
+  --line-height-wall-title: 40px;
+  --font-size-wall-kpi: 56px;
+  --line-height-wall-kpi: 60px;
+  --font-sans: "IBM Plex Sans Variable", "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --font-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --type-page-title: 600 var(--font-size-page-title)/var(--line-height-page-title) var(--font-sans);
+  --type-section-title: 600 var(--font-size-section-title)/var(--line-height-section-title) var(--font-sans);
+  --type-object-title: 600 var(--font-size-object-title)/var(--line-height-object-title) var(--font-sans);
+  --type-body: 400 var(--font-size-body)/var(--line-height-body) var(--font-sans);
+  --type-table: 400 var(--font-size-table)/var(--line-height-table) var(--font-sans);
+  --type-label: 500 var(--font-size-label)/var(--line-height-label) var(--font-sans);
+  --type-caption: 400 var(--font-size-caption)/var(--line-height-caption) var(--font-sans);
+  --type-kpi: 600 var(--font-size-kpi)/var(--line-height-kpi) var(--font-sans);
+  --type-data: 400 var(--font-size-data)/var(--line-height-data) var(--font-mono);
+  --type-wall-caption: 400 var(--font-size-wall-caption)/var(--line-height-wall-caption) var(--font-sans);
+  --type-wall-body: 400 var(--font-size-wall-body)/var(--line-height-wall-body) var(--font-sans);
+  --type-wall-title: 600 var(--font-size-wall-title)/var(--line-height-wall-title) var(--font-sans);
+  --type-wall-kpi: 600 var(--font-size-wall-kpi)/var(--line-height-wall-kpi) var(--font-sans);
+}
+.page-title { font-family: var(--font-sans); font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.section-title { font-family: var(--font-sans); font-size: 16px; line-height: 24px; font-weight: 600; }
+.object-title { font-family: var(--font-sans); font-size: 18px; line-height: 24px; font-weight: 600; }
+.body { font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 400; }
+.table { font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 400; }
+.label { font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 500; }
+.caption { font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 400; }
+.kpi { font-family: var(--font-sans); font-size: 28px; line-height: 32px; font-weight: 600; letter-spacing: -0.02em; }
+.data { font-family: var(--font-mono); font-size: 12.5px; line-height: 18px; font-weight: 400; }
+.wall-caption { font-family: var(--font-sans); font-size: 18px; line-height: 24px; font-weight: 400; }
+.wall-body { font-family: var(--font-sans); font-size: 20px; line-height: 28px; font-weight: 400; }
+.wall-title { font-family: var(--font-sans); font-size: 32px; line-height: 40px; font-weight: 600; letter-spacing: -0.01em; }
+.wall-kpi { font-family: var(--font-sans); font-size: 56px; line-height: 60px; font-weight: 600; letter-spacing: -0.02em; }
+:root {
+  --duration-in: 150ms;
+  --duration-out: 120ms;
+  --duration-press: 90ms;
+  --duration-panel: 200ms;
+  --duration-slide: 240ms;
+  --duration-change: 600ms;
+  --ease-ui: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* Breakpoints (Mobile.md). Custom properties cannot be read inside @media; use them in JS
+   (matchMedia) and as documentation, and write the media queries with the same values:
+   bp-phone: @media (max-width: 639.98px)
+   bp-tablet: @media (min-width: 640px) and (max-width: 899.98px)
+   bp-compact: @media (min-width: 900px) and (max-width: 1099.98px)
+   bp-desktop: @media (min-width: 1100px)
+*/
+:root {
+  --bp-phone: 0px;
+  --bp-tablet: 640px;
+  --bp-compact: 900px;
+  --bp-desktop: 1100px;
+}
+:root {
+  --layer-sticky: 10;
+  --layer-frame: 90;
+  --layer-topbar: 100;
+  --layer-sheet: 150;
+  --layer-overlay: 200;
+  --layer-popover: 250;
+  --layer-toast: 300;
+}
+@font-face { font-family: "IBM Plex Sans"; src: url("fonts/ibm-plex-sans-latin-wght-normal.woff2") format("woff2"); font-weight: 100 700; font-style: normal; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "IBM Plex Sans"; src: url("fonts/ibm-plex-sans-latin-ext-wght-normal.woff2") format("woff2"); font-weight: 100 700; font-style: normal; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Sans"; src: url("fonts/ibm-plex-sans-latin-wght-italic.woff2") format("woff2"); font-weight: 100 700; font-style: italic; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "IBM Plex Mono"; src: url("fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
