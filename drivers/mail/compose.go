@@ -245,7 +245,7 @@ func mailto(to *netmail.Address, subject, body string) string {
 func (d *Driver) questionBody(del driver.Delivery, reply *netmail.Address, subject string) (text, htm string) {
 	var t, h strings.Builder
 	fmt.Fprintf(&t, "%s asks:\n\n%s\n\n", agent(del.Session), strings.TrimSpace(del.Text))
-	fmt.Fprintf(&h, "<p><b>%s asks:</b></p>\n<blockquote style=\"margin:0 0 1em;padding-left:1em;border-left:3px solid #ccc\">%s</blockquote>\n",
+	fmt.Fprintf(&h, "<p><b>%s asks:</b></p>\n<blockquote style=\"margin:0 0 1em;padding-left:1em;border-left:3px solid #aeb7c4\">%s</blockquote>\n",
 		html.EscapeString(agent(del.Session)), htmlText(strings.TrimSpace(del.Text)))
 	if reply != nil {
 		how := howToReply(del)
@@ -254,7 +254,7 @@ func (d *Driver) questionBody(del driver.Delivery, reply *netmail.Address, subje
 		if quick := quickAnswers(del); len(quick) > 0 && d.plus() {
 			h.WriteString("<p>")
 			for _, q := range quick {
-				fmt.Fprintf(&h, "<a href=\"%s\" style=\"display:inline-block;margin:0 .5em .5em 0;padding:.4em 1em;border:1px solid #888;border-radius:4px;text-decoration:none\">%s</a>",
+				fmt.Fprintf(&h, "<a href=\"%s\" style=\"display:inline-block;margin:0 .5em .5em 0;padding:.4em 1em;border:1px solid #7c8696;border-radius:4px;text-decoration:none\">%s</a>",
 					html.EscapeString(mailto(reply, subject, q[1])), html.EscapeString(q[0]))
 			}
 			h.WriteString("</p>\n")
@@ -277,7 +277,7 @@ func (d *Driver) questionBody(del driver.Delivery, reply *netmail.Address, subje
 		t.WriteString("Replies to this mail are not read.\n")
 	}
 	fmt.Fprintf(&t, "\n-- \nphei · %s\n", del.QuestionID)
-	fmt.Fprintf(&h, "<p style=\"color:#888;font-size:smaller\">phei · %s</p>\n", del.QuestionID)
+	fmt.Fprintf(&h, "<p style=\"color:#5f6a7b;font-size:smaller\">phei · %s</p>\n", del.QuestionID)
 	return t.String(), h.String()
 }
 
