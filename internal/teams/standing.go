@@ -104,11 +104,12 @@ func (m *Manager) CreateStanding(principal, name string, agents []string, leader
 // Update changes a standing team: its name, its agents (sessions of agents
 // no longer in it leave, and are told), its leader agent (pinned at once
 // when that agent has a session in the team) and its spawn policy. nil
-// leaves a field as it is.
+// leaves a field as it is. A team agents formed becomes standing when it
+// gets agents; its leader and the members of those agents stay.
 func (m *Manager) Update(principal, team string, name *string, agents *[]string, leaderAgent *string, spawn *SpawnPolicy) (Team, error) {
 	m.mu.Lock()
 	t := m.find(principal, team)
-	if t == nil || !t.Standing() {
+	if t == nil || !t.Standing() && (agents == nil || len(*agents) == 0) {
 		m.mu.Unlock()
 		return Team{}, fmt.Errorf("%w: standing team %q", ErrNotFound, team)
 	}

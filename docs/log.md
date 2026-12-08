@@ -1,5 +1,9 @@
 # Documentation update log
 
+## 2026-12-09
+
+* **Update**: [Agent teams](agent-teams.md): `PATCH /api/teams/{team}` with agents makes a team agents formed a standing team, keeping its leader; before, only standing teams could be changed, so a team a lead session formed could not get agents.
+
 ## 2026-12-08
 
 * **New**: README: `POST /api/sessions/{session}/questions`, `GET /api/questions/{id}` and `DELETE /api/questions/{id}`: a client such as marathon asks for a session and follows the question; questions carry a `source`.

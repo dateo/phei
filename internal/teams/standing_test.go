@@ -293,3 +293,35 @@ func TestAgentsAndStandingTeams(t *testing.T) {
 		t.Fatalf("the agent's leave is not kept for its process: %q %v", choice, ok)
 	}
 }
+
+// TestAgentsMakeAFormedTeamStanding: a team agents formed (no agent list)
+// takes agents from the human: it becomes a standing team, and its leader
+// and the members of those agents stay; without agents it stays refused.
+func TestAgentsMakeAFormedTeamStanding(t *testing.T) {
+	b, m := setup(t, nil)
+	open(t, b, "alice", "lead", "sub")
+	team, err := m.Join("alice", "sub", "", "lead", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Update("alice", team.ID, nil, nil, nil, &SpawnPolicy{Mode: SpawnFree, Max: 2}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a formed team changed without agents: %v", err)
+	}
+	agents := []string{"claude-code", "claude-2"}
+	got, err := m.Update("alice", team.ID, nil, &agents, nil, nil)
+	if err != nil || !got.Standing() || len(got.Members) != 2 {
+		t.Fatalf("update: %+v %v", got, err)
+	}
+	var leader string
+	for _, mem := range got.Members {
+		if mem.Role == RoleLeader {
+			leader = mem.SessionID
+		}
+	}
+	if leader != "lead" {
+		t.Fatalf("leader %q, want lead: %+v", leader, got.Members)
+	}
+	if m.Teams("alice")[0].Spawn.Max == 0 {
+		t.Fatalf("no spawn policy for the now standing team: %+v", m.Teams("alice")[0])
+	}
+}
