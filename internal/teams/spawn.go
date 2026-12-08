@@ -67,6 +67,8 @@ type SpawnRequest struct {
 	Task   string `json:"task"`
 	Prompt string `json:"prompt"`
 	Root   string `json:"root"`
+	// Title is the task's title: the stack names the session after it.
+	Title string `json:"title,omitempty"`
 }
 
 // SpawnFunc starts the session; an error means it was not started.
@@ -222,7 +224,8 @@ func (m *Manager) startSpawn(id string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	err := m.Spawner(ctx, SpawnRequest{Agent: task.SpawnAgent, Team: task.TeamID, Task: task.ID, Prompt: spawnPrompt(task, m.Label(task.From)), Root: task.Root})
+	err := m.Spawner(ctx, SpawnRequest{Agent: task.SpawnAgent, Team: task.TeamID, Task: task.ID, Prompt: spawnPrompt(task, m.Label(task.From)), Root: task.Root,
+		Title: task.Title})
 	if err != nil {
 		m.failSpawn(id, "the session could not be started: "+err.Error())
 		return
@@ -289,6 +292,38 @@ func (m *Manager) restoreSpawn(t *Task) {
 		id := t.ID
 		time.AfterFunc(m.SpawnStartWait, func() { m.spawnStarted(id) })
 	}
+}
+
+// CancelOrphanedApprovals withdraws the spawn approvals still open in the
+// broker's restored questions: their tasks failed with the restart
+// (restoreSpawn), and no answer would start anything. Called once the
+// broker's state is restored; returns how many it withdrew.
+func (m *Manager) CancelOrphanedApprovals(ctx context.Context) int {
+	m.mu.Lock()
+	principals := map[string]bool{}
+	for _, t := range m.teams {
+		principals[t.Principal] = true
+	}
+	for _, t := range m.tasks {
+		principals[t.Principal] = true
+	}
+	m.mu.Unlock()
+	n := 0
+	for p := range principals {
+		qs, _ := m.b.Inbox(p)
+		for _, q := range qs {
+			if !HumanOnly(q) {
+				continue
+			}
+			if _, err := m.b.OpenSession(q.SessionID, p, "phei"); err != nil {
+				continue
+			}
+			if _, err := m.b.Cancel(ctx, q.SessionID, q.ID); err == nil {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // TakeSpawned assigns sid, a session of principal started for team with

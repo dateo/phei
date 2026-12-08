@@ -117,4 +117,17 @@ func TestGitInfo(t *testing.T) {
 	if got := withLocal([]byte(`{"hook_event_name":"SessionStart","cwd":"` + main + `"}`)); !bytes.Contains(got, []byte(`"repo":"git@example.org:org/shop.git"`)) {
 		t.Fatalf("withLocal: %s", got)
 	}
+	// After a cd in Bash, or at the end of a (/goal) turn, the repository is
+	// looked up again; other hooks skip git.
+	for ev, want := range map[string]bool{
+		`"hook_event_name":"Stop"`:                           true,
+		`"hook_event_name":"PostToolUse","tool_name":"Bash"`: true,
+		`"hook_event_name":"PostToolUse","tool_name":"Read"`: false,
+		`"hook_event_name":"PreToolUse","tool_name":"Bash"`:  false,
+	} {
+		got := withLocal([]byte(`{` + ev + `,"cwd":"` + main + `"}`))
+		if has := bytes.Contains(got, []byte(`"git_root"`)); has != want {
+			t.Errorf("%s: git info %v, want %v: %s", ev, has, want, got)
+		}
+	}
 }

@@ -47,6 +47,12 @@ answer, and calls `await_answer` later. Every question has a timeout
 (`timeout_seconds`, by default `defaults.ask_timeout`). When it runs out, phei
 either answers with the agent's `default` or reports `expired`.
 
+An answer can carry a comment: the person answering adds a few words of their
+own (`POST /api/questions/{id}/answer` with `{"value": ..., "comment": "..."}`,
+up to 2000 characters), and `ask_user`/`await_answer` return it as `comment`
+next to the `answer`. "No: DNS alone won't do, the firewall must change too"
+fits a yes/no question that way.
+
 ## Many sessions, many users
 
 ```mermaid

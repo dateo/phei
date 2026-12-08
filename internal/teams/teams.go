@@ -246,6 +246,14 @@ func New(b *broker.Broker, store Store, log *slog.Logger) (*Manager, error) {
 	return m, nil
 }
 
+// InTeam tells whether session sid is a member of a team.
+func (m *Manager) InTeam(sid string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.bySession[sid]
+	return ok
+}
+
 func newID(prefix string) string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
@@ -732,12 +740,12 @@ func (m *Manager) Held(q broker.QuestionView) {
 }
 
 // AnswerQuestion answers a subordinate's question as its leader.
-func (m *Manager) AnswerQuestion(ctx context.Context, principal, sid, qid string, value json.RawMessage) (broker.QuestionView, error) {
+func (m *Manager) AnswerQuestion(ctx context.Context, principal, sid, qid string, value json.RawMessage, comment string) (broker.QuestionView, error) {
 	q, err := m.leaderOf(principal, sid, qid)
 	if err != nil {
 		return q, err
 	}
-	return m.b.AnswerAsAgent(ctx, qid, sid, m.Label(sid)+" (team leader)", value)
+	return m.b.AnswerAsAgent(ctx, qid, sid, m.Label(sid)+" (team leader)", value, comment)
 }
 
 // ForwardQuestion sends a subordinate's question on to the human.

@@ -28,7 +28,7 @@ Claude's work, whatever the model decides to call:
 | Claude asks you a question (`AskUserQuestion`) | asks it through phei too, under the same rule: one question with one answer as a choice, several questions or several answers as a form. Your answer reaches Claude as if you had picked it at the terminal |
 | a tool has run | withdraws a question you answered at the terminal |
 | Claude finishes | ends the run with Claude's last message. While you are **away**, it waits for your reply first: a prompt has Claude go on in the same run |
-| the session ends | ends what is still running |
+| the session ends | ends what is still running. A session that sends hook events again afterwards (`claude --resume`, or another process of the same session) counts as running again; a team it was in has to take it back (the Teams page, or the leader) |
 
 MCP alone can't do this: an agent only hears from phei when it calls phei, so
 a stop could wait until its next phei call, and permission prompts and

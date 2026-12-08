@@ -88,11 +88,13 @@ type AskRequest struct {
 
 // Answer is a settled question's answer.
 type Answer struct {
-	Value     json.RawMessage `json:"value"`
-	By        string          `json:"by"`
-	Via       string          `json:"via"`
-	At        time.Time       `json:"at"`
-	Defaulted bool            `json:"defaulted,omitempty"`
+	Value json.RawMessage `json:"value"`
+	// Comment is what the responder added in their own words, if anything.
+	Comment   string    `json:"comment,omitempty"`
+	By        string    `json:"by"`
+	Via       string    `json:"via"`
+	At        time.Time `json:"at"`
+	Defaulted bool      `json:"defaulted,omitempty"`
 }
 
 // QuestionView is a question as clients see it.

@@ -1,5 +1,23 @@
 # Documentation update log
 
+## 2026-12-08
+
+* **Update**: README: an answer can carry a `comment` (up to 2000 characters) that `ask_user` and `await_answer` return to the agent.
+* **Update**: [Agent teams](agent-teams.md): `team_question answer` takes an optional `comment` for the asking agent.
+* **Update**: [Agent teams](agent-teams.md): `ask_user`, `await_answer` and `cancel_question` act as the hook session of the same Claude process, like the team tools, so a question belongs to Claude's conversation (`cc-…`). Before, they used the MCP connection's own session, and a question asked after an MCP reconnect had no conversation.
+
+## 2026-12-07
+
+* **Update**: [Agent teams](agent-teams.md): the spawn request carries the task's title, so the spawner can name the session after it.
+* **Update**: [Agent teams](agent-teams.md): a route with `team_runs: false` leaves out the runs (turns) of team sessions, so a phone gets the team's questions but not every turn.
+* **Update**: [Agent teams](agent-teams.md): a phei restart withdraws the spawn approvals it failed. Before, they stayed in the inbox, and a yes started nothing.
+
+## 2026-12-06
+
+* **Update**: [Agent teams](agent-teams.md): which repository `team_spawn` uses. `phei hook` now looks it up after a Bash command and at the end of a turn too, not only at the session's start and on a prompt, so a leader that changed into the repository (in a `/goal` turn without a prompt, or after a phei restart) can spawn.
+
+* **Update**: [Claude Code](claude-code.md): a session that sends hook events after its `SessionEnd` (`claude --resume`, or another process of the same session) counts as running again. Before, it stayed closed for good, so it could not be added back to a team ("no running agent session").
+
 ## 2026-12-03
 
 * **Update**: Set up `docs/` as an OKF bundle: frontmatter with `sources` and `# Citations` on all eleven pages, the [type list](okf-types.md), this log and the [index](index.md).

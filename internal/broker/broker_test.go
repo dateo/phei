@@ -86,6 +86,37 @@ func eventually(t *testing.T, cond func() bool) {
 	}
 }
 
+// A session id that comes back after SessionEnd (claude --resume, or a second
+// process of the session whose first one ended) is open again.
+func TestOpenSessionReopensAClosedSession(t *testing.T) {
+	b, _ := setup(t)
+	stored := func() (Session, bool) {
+		for _, s := range b.Sessions("alice") {
+			if s.ID == "cc-1" {
+				return s, true
+			}
+		}
+		return Session{}, false
+	}
+	if _, err := b.OpenSession("cc-1", "alice", "claude-2"); err != nil {
+		t.Fatal(err)
+	}
+	b.CloseSession("cc-1")
+	if s, ok := stored(); !ok || !s.Closed {
+		t.Fatalf("after close: %+v %v", s, ok)
+	}
+	s, err := b.OpenSession("cc-1", "alice", "claude-2")
+	if err != nil || s.Closed {
+		t.Fatalf("touched again: %+v %v", s, err)
+	}
+	if s, ok := stored(); !ok || s.Closed {
+		t.Fatalf("stored: %+v %v", s, ok)
+	}
+	if _, err := b.OpenSession("cc-1", "bob", "x"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("another user may not reopen it: %v", err)
+	}
+}
+
 func TestSessionsAreIsolatedByUser(t *testing.T) {
 	b, _ := setup(t)
 	ctx := context.Background()
@@ -236,4 +267,43 @@ func TestRunLifecycleAndAbandon(t *testing.T) {
 	// chat has no edit-in-place: start + end per run, progress is not
 	// routed to it (routes without events skip progress).
 	eventually(t, func() bool { s, _ := ds["chat"].count(); return s == 4 })
+}
+
+// A route with team_runs: false (a phone) leaves out the runs of team
+// sessions: their turns are the team's business. Other runs still go there.
+func TestTeamRunsStayOffARouteThatLeavesThemOut(t *testing.T) {
+	no := false
+	cfg := &config.Config{
+		Defaults: config.Defaults{AskTimeout: time.Hour, ProgressInterval: time.Millisecond},
+		Users: []config.User{{ID: "alice", Routes: []config.Route{
+			{Driver: "chat"},
+			{Driver: "phone", TeamRuns: &no},
+		}}},
+	}
+	ds := drivers{"chat": {name: "chat"}, "phone": {name: "phone"}}
+	b := New(cfg, ds, nil, nil)
+	b.SetTeamSessions(func(sid string) bool { return sid == "member" })
+	ctx := context.Background()
+	for _, sid := range []string{"member", "solo"} {
+		if _, err := b.OpenSession(sid, "alice", "claude-1"); err != nil {
+			t.Fatal(err)
+		}
+		r, err := b.StartRun(ctx, sid, "work", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.EndRun(ctx, sid, r.ID, RunSuccess, "done"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventually(t, func() bool { n, _ := ds["chat"].count(); return n == 4 })
+	eventually(t, func() bool { n, _ := ds["phone"].count(); return n == 2 })
+	time.Sleep(50 * time.Millisecond)
+	ds["phone"].mu.Lock()
+	defer ds["phone"].mu.Unlock()
+	for _, d := range ds["phone"].sent {
+		if d.Session.ID != "solo" {
+			t.Fatalf("a team run reached the phone: %+v", d)
+		}
+	}
 }

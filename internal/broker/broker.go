@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dateo/phei/internal/config"
 	"github.com/dateo/phei/pkg/driver"
@@ -40,6 +41,7 @@ type Broker struct {
 
 	mu        sync.Mutex
 	onClose   []func(id string)
+	inTeam    func(sessionID string) bool
 	sessions  map[string]*Session
 	runs      map[string]*run
 	questions map[string]*question
@@ -90,7 +92,10 @@ func New(cfg *config.Config, drivers Drivers, link LinkFunc, log *slog.Logger) *
 	return b
 }
 
-// OpenSession registers (or touches) an agent session of principal.
+// OpenSession registers (or touches) an agent session of principal. A closed
+// session that is touched again is open again: claude --resume continues a
+// session id in a new process, and so does a second process of the same
+// session whose first one ended (each sends its own SessionEnd).
 func (b *Broker) OpenSession(id, principal, agent string) (*Session, error) {
 	if b.cfg.User(principal) == nil {
 		return nil, fmt.Errorf("%w: unknown user %q", ErrForbidden, principal)
@@ -109,6 +114,7 @@ func (b *Broker) OpenSession(id, principal, agent string) (*Session, error) {
 	if agent != "" {
 		s.Agent = agent
 	}
+	s.Closed = false
 	s.LastSeen = now
 	cp := *s
 	return &cp, nil
@@ -146,6 +152,14 @@ func (b *Broker) OnSessionClose(f func(id string)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.onClose = append(b.onClose, f)
+}
+
+// SetTeamSessions has the broker ask f whether a session is in a team: its
+// runs stay off routes with team_runs: false. Set once, before sessions come.
+func (b *Broker) SetTeamSessions(f func(sessionID string) bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.inTeam = f
 }
 
 // Sessions lists the sessions of principal, or all with principal "".
@@ -191,7 +205,7 @@ func (b *Broker) StartRun(ctx context.Context, sessionID, title, summary, urgenc
 	b.mu.Unlock()
 
 	b.publish(view.Principal, Event{Type: EvRunStarted, Run: &view})
-	b.notify(r, driver.EventStart, b.runDelivery(view, driver.EventStart))
+	b.notify(r, view, driver.EventStart, b.runDelivery(view, driver.EventStart))
 	return view, nil
 }
 
@@ -264,7 +278,7 @@ func (b *Broker) sendProgress(r *run, view RunView) {
 				b.log.Warn("progress update failed", "driver", del.driver, "run", view.ID, "err", err)
 			}
 		}
-		for _, rt := range b.routes(view.Principal, driver.EventProgress, "", view.Urgency) {
+		for _, rt := range b.runRoutes(view, driver.EventProgress, "") {
 			if edited[rt.Driver] || !slices.Contains(rt.Events, driver.EventProgress) {
 				continue
 			}
@@ -340,7 +354,7 @@ func (b *Broker) finishRun(r *run, status, summary string) error {
 			}
 			_ = drv.Close(context.Background(), del.ref, driver.Close{Outcome: driver.OutcomeEnded})
 		}
-		for _, rt := range b.routes(view.Principal, driver.EventEnd, status, view.Urgency) {
+		for _, rt := range b.runRoutes(view, driver.EventEnd, status) {
 			if !handled[rt.Driver] {
 				b.deliverRun(r, rt.Driver, d)
 			}
@@ -376,10 +390,11 @@ func (b *Broker) runDelivery(v RunView, event string) driver.Delivery {
 	}
 }
 
-// notify sends a run's start to every immediate route of its principal.
-func (b *Broker) notify(r *run, event string, d driver.Delivery) {
+// notify sends a run's start to every immediate route of its principal. view
+// is r as it started: r itself changes under b.mu meanwhile.
+func (b *Broker) notify(r *run, view RunView, event string, d driver.Delivery) {
 	b.async(&r.out, func() {
-		for _, rt := range b.routes(r.Principal, event, "", d.Urgency) {
+		for _, rt := range b.runRoutes(view, event, "") {
 			b.deliverRun(r, rt.Driver, d)
 		}
 	})
@@ -425,6 +440,18 @@ func (b *Broker) addressed(d driver.Delivery, name string) driver.Delivery {
 // at urgency. status qualifies end events ("end:failure").
 func (b *Broker) routes(principal, event, status, urgency string) []config.Route {
 	return b.matchRoutes(principal, event, status, urgency, func(r config.Route) bool { return r.After == 0 })
+}
+
+// runRoutes are a run's immediate routes; a run of a team session skips
+// those that leave team runs out.
+func (b *Broker) runRoutes(v RunView, event, status string) []config.Route {
+	b.mu.Lock()
+	inTeam := b.inTeam
+	b.mu.Unlock()
+	team := inTeam != nil && inTeam(v.SessionID)
+	return b.matchRoutes(v.Principal, event, status, v.Urgency, func(r config.Route) bool {
+		return r.After == 0 && !(team && r.LeavesOutTeamRuns())
+	})
 }
 
 func (b *Broker) matchRoutes(principal, event, status, urgency string, keep func(config.Route) bool) []config.Route {
@@ -532,8 +559,13 @@ func (b *Broker) Release(id, note string) (QuestionView, error) {
 
 // AnswerAsAgent settles a question with an answer an agent gave, such as a
 // team leader for its subordinate: by names the agent for whoever reads the
-// answer. The agent's session must belong to the question's user.
-func (b *Broker) AnswerAsAgent(ctx context.Context, id, sessionID, by string, value json.RawMessage) (QuestionView, error) {
+// answer, comment is what it adds for the asker. The agent's session must
+// belong to the question's user.
+func (b *Broker) AnswerAsAgent(ctx context.Context, id, sessionID, by string, value json.RawMessage, comment string) (QuestionView, error) {
+	comment, err := checkComment(comment)
+	if err != nil {
+		return QuestionView{}, err
+	}
 	b.mu.Lock()
 	s, err := b.session(sessionID)
 	q, ok := b.questions[id]
@@ -546,7 +578,7 @@ func (b *Broker) AnswerAsAgent(ctx context.Context, id, sessionID, by string, va
 	if err := validate(kind, options, value); err != nil {
 		return QuestionView{}, err
 	}
-	return b.settle(q, StatusAnswered, &Answer{Value: value, By: by, Via: "team", At: b.now()})
+	return b.settle(q, StatusAnswered, &Answer{Value: value, Comment: comment, By: by, Via: "team", At: b.now()})
 }
 
 func checkAsk(req *AskRequest) error {
@@ -702,6 +734,19 @@ func (b *Broker) Question(principal, id string) (QuestionView, error) {
 // Answer settles a question with value from responder (a user id) via a
 // channel. Only the question's own user may answer; the first answer wins.
 func (b *Broker) Answer(ctx context.Context, id, responder, via string, value json.RawMessage) (QuestionView, error) {
+	return b.AnswerWithComment(ctx, id, responder, via, value, "")
+}
+
+// MaxComment is the longest comment an answer takes, in characters.
+const MaxComment = 2000
+
+// AnswerWithComment is Answer with a comment from the responder that goes to
+// the asking agent along with the value.
+func (b *Broker) AnswerWithComment(ctx context.Context, id, responder, via string, value json.RawMessage, comment string) (QuestionView, error) {
+	comment, err := checkComment(comment)
+	if err != nil {
+		return QuestionView{}, err
+	}
 	b.mu.Lock()
 	q, ok := b.questions[id]
 	if !ok || q.Principal != responder {
@@ -713,7 +758,7 @@ func (b *Broker) Answer(ctx context.Context, id, responder, via string, value js
 	if err := validate(kind, options, value); err != nil {
 		return QuestionView{}, err
 	}
-	return b.settle(q, StatusAnswered, &Answer{Value: value, By: responder, Via: via, At: b.now()})
+	return b.settle(q, StatusAnswered, &Answer{Value: value, Comment: comment, By: responder, Via: via, At: b.now()})
 }
 
 // AnswerFromDriver takes an answer a driver received, after mapping the
@@ -872,6 +917,15 @@ func (b *Broker) publish(principal string, ev Event) {
 }
 
 // validate checks an answer against the question's kind.
+// checkComment trims an answer's comment and refuses one over MaxComment.
+func checkComment(c string) (string, error) {
+	c = strings.TrimSpace(c)
+	if utf8.RuneCountInString(c) > MaxComment {
+		return "", fmt.Errorf("%w: comment is longer than %d characters", ErrInvalid, MaxComment)
+	}
+	return c, nil
+}
+
 func validate(kind string, options []driver.Option, value json.RawMessage) error {
 	var v any
 	if err := json.Unmarshal(value, &v); err != nil {

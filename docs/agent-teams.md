@@ -164,9 +164,9 @@ new leader are told. Your choice is **pinned**:
 **Questions.** A subordinate's ordinary `ask_user` goes to the leader first, as a
 `from_agents` message of kind `question`. The leader:
 
-- answers it with `team_question answer`, only what it knows for sure; the answer
-  shows as "answered by … (team leader) via team" to the asking agent and in
-  your inbox;
+- answers it with `team_question answer`, only what it knows for sure,
+  optionally with a `comment` for the asking agent; the answer shows as
+  "answered by … (team leader) via team" to the asking agent and in your inbox;
 - or forwards it to you with `team_question forward`, optionally with a note
   that is added to the question.
 
@@ -228,6 +228,10 @@ the team's agents with `team_spawn` (`agent`, `title`, `instructions`): on
 another Claude account, if that agent has its own login. phei makes a task of
 it and asks the **spawner** (below) to start the session, in a new git worktree
 of the leader's repository on a branch of its own; the leader merges. The
+leader's repository is the one its folder is in, as `phei hook` last saw it:
+at the session's start, a prompt, a Bash command (a `cd`) or the end of a turn.
+A leader that started in a parent folder and changed into the repository can
+spawn once one of these came. The
 session runs like any other (its terminal, its permission prompts, your
 inbox), joins the team with `$PHEI_TEAM` and works on its task (`$PHEI_TASK`).
 Its result reaches the leader as a `from_agents` message of kind `result`.
@@ -235,7 +239,9 @@ Its result reaches the leader as a `from_agents` message of kind `result`.
 - **Asked first, or free.** A team's `spawn.mode` is `ask` (the default) or
   `free`. With `ask`, you get a question first; only your yes starts the
   session. The question is yours: no leader can answer or forward it. No
-  answer within 24 hours, or a phei restart meanwhile, counts as no.
+  answer within 24 hours, or a phei restart meanwhile, counts as no; the
+  restart also withdraws the question from your inbox, and the leader has to
+  ask again.
 - **A limit.** `spawn.max` (default 3, at most 20) counts the team's spawned
   tasks that are unfinished, approvals still open included. A place is free
   again when its task is done, failed or cancelled (`team_task cancel` by the
@@ -261,9 +267,10 @@ spawner:
   token_env: PHEI_SPAWN_TOKEN   # sent as bearer
 ```
 
-phei POSTs `{"agent", "team", "task", "prompt", "root"}`: start a session of
+phei POSTs `{"agent", "team", "task", "prompt", "root", "title"}`: start a session of
 `agent` with `$PHEI_TEAM=team` and `$PHEI_TASK=task`, in a new worktree of the
-repository at `root`, with `prompt` as its first message. Any 2xx means
+repository at `root`, with `prompt` as its first message, named `title` (the
+task's title). Any 2xx means
 started. Without a spawner, `team_spawn` answers that this phei cannot start
 sessions. Give the token to phei and the spawner only, not to agents.
 
@@ -271,7 +278,9 @@ sessions. Give the token to phei and the spawner only, not to agents.
 connection are separate sessions to phei. The plugin's MCP server runs
 `phei mcp-headers` as its `headersHelper`, which names the Claude process
 (`X-Phei-Proc`, `host:pid`) as `phei hook` does, so the agent's team tools act
-as the hook session in the team; only a connection naming the same agent
+as the hook session in the team, and `ask_user`, `await_answer` and
+`cancel_question` file and find questions under it (`cc-…`, Claude's
+conversation), also after an MCP reconnect; only a connection naming the same agent
 (`X-Phei-Agent`) is linked. Without it, an agent started for a team
 (`$PHEI_TEAM`) does not see its team through MCP.
 
@@ -282,6 +291,25 @@ acting for the user) and a login to the web inbox may make, change or delete
 teams, move sessions and choose leaders; the user's other tokens (their
 agents') may only read teams. Without `admin_sha256`, every token of the user
 may, as before.
+
+## Keeping a team's turns off your phone
+
+Every turn of a session is a run, and a team's sessions take many turns
+between them: the leader polling, spawned sessions working, messages back and
+forth. To keep those off a channel, give its route `team_runs: false`:
+
+```yaml
+routes:
+  - driver: inbox
+  - driver: webpush
+    events: [ask, end]
+    team_runs: false
+```
+
+The runs of sessions that are members of a team then skip that route; the
+inbox still lists them. Questions are not runs: what a team asks you (a spawn
+approval, a question the leader forwards, the leader's own) still comes.
+Without the option, a route gets team runs as before.
 
 ## Limits
 

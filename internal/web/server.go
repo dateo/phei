@@ -468,10 +468,11 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request, p string) {
 
 func (s *Server) doAnswer(w http.ResponseWriter, r *http.Request, p, via string) {
 	var in struct {
-		Value json.RawMessage `json:"value"`
+		Value   json.RawMessage `json:"value"`
+		Comment string          `json:"comment"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil || len(in.Value) == 0 {
-		writeErr(w, http.StatusBadRequest, "send {\"value\": ...}")
+		writeErr(w, http.StatusBadRequest, "send {\"value\": ..., \"comment\": optional}")
 		return
 	}
 	// A leader's spawn approval is the human's alone: not for an agent's token.
@@ -482,7 +483,7 @@ func (s *Server) doAnswer(w http.ResponseWriter, r *http.Request, p, via string)
 	if via == "inbox" && r.Header.Get("X-Phei-Client") != "" {
 		via = r.Header.Get("X-Phei-Client") // e.g. tui
 	}
-	v, err := s.b.Answer(r.Context(), r.PathValue("id"), p, via, in.Value)
+	v, err := s.b.AnswerWithComment(r.Context(), r.PathValue("id"), p, via, in.Value, in.Comment)
 	if err != nil {
 		writeBrokerErr(w, err)
 		return

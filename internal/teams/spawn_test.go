@@ -141,6 +141,7 @@ func TestSpawnFreeStartsTheSessionAtOnce(t *testing.T) {
 	eventually(t, "spawner not called", func() bool { return len(f.calls()) == 1 })
 	got := f.calls()[0]
 	if got.Agent != "claude-2" || got.Team != team.ID || got.Task != task.ID || got.Root != "/src/shop" ||
+		got.Title != "Fix the tests" || // the session is named after its task
 		!strings.Contains(got.Prompt, "Make go test pass.") || !strings.Contains(got.Prompt, task.ID) {
 		t.Fatalf("request: %+v", got)
 	}
@@ -195,7 +196,7 @@ func TestTheLeaderCannotAnswerItsOwnApproval(t *testing.T) {
 	b, m, _, _ := spawnTeam(t, "")
 	_, _ = m.Spawn("alice", "lead", "claude-2", "Fix the tests", "Make go test pass.")
 	q := approval(t, b)
-	if _, err := m.AnswerQuestion(context.Background(), "alice", "lead", q.ID, json.RawMessage("true")); !errors.Is(err, ErrForbidden) {
+	if _, err := m.AnswerQuestion(context.Background(), "alice", "lead", q.ID, json.RawMessage("true"), ""); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("leader answered its approval: %v", err)
 	}
 	if _, err := m.ForwardQuestion("alice", "lead", q.ID, ""); !errors.Is(err, ErrForbidden) {
@@ -286,6 +287,38 @@ func TestOpenApprovalsFailAfterARestart(t *testing.T) {
 	_, m := setup(t, store)
 	if got := m.Task("k_1"); got.Status != TaskFailed || !strings.Contains(got.Result, "restarted") {
 		t.Fatalf("after restart: %+v", got)
+	}
+}
+
+// The approval question of a spawn that failed with a restart stays in the
+// user's inbox otherwise, where a yes starts nothing: nobody awaits it.
+func TestOrphanedApprovalsAreCancelledAfterARestart(t *testing.T) {
+	b, m, team, _ := spawnTeam(t, "")
+	if _, err := m.Spawn("alice", "lead", "claude-2", "review", "do it"); err != nil {
+		t.Fatal(err)
+	}
+	q := approval(t, b)
+	other, err := b.Ask(context.Background(), "lead", broker.AskRequest{Prompt: "a leader's own question", Kind: "confirm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// After a restart: a new manager, the broker's questions restored.
+	m2, err := New(b, nil, m.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t2 := m.team(team.ID)
+	m2.teams[team.ID] = &t2
+	if n := m2.CancelOrphanedApprovals(context.Background()); n != 1 {
+		t.Fatalf("cancelled %d, want 1", n)
+	}
+	open := map[string]bool{}
+	qs, _ := b.Inbox("alice")
+	for _, x := range qs {
+		open[x.ID] = true
+	}
+	if open[q.ID] || !open[other.ID] {
+		t.Fatalf("open after the restart: %v (approval %s, own question %s)", open, q.ID, other.ID)
 	}
 }
 
