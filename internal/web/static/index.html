@@ -28,6 +28,9 @@
   nav { display:flex; gap:14px; align-items:baseline; } nav a { color:var(--muted); text-decoration:none; } nav a.on { color:var(--fg); font-weight:600; }
   .secret { font-family:ui-monospace, monospace; font-size:13px; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px; overflow-x:auto; white-space:pre; }
   .between { display:flex; justify-content:space-between; gap:8px; align-items:center; } .or { color:var(--muted); font-size:13px; margin:12px 0 4px; }
+  .a2-col { display:flex; flex-direction:column; gap:8px; } .a2-row { align-items:center; } .a2-card { border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .a2-h { font-weight:600; margin-top:6px; } .a2-text { white-space:pre-wrap; } .a2-field label { margin-top:0; } label.a2-opt { color:var(--fg); font-size:15px; margin:4px 0; }
+  button .a2-text { white-space:normal; } hr { border:0; border-top:1px solid var(--line); width:100%; }
   a.btn { display:inline-block; text-decoration:none; } details summary { cursor:pointer; color:var(--muted); font-size:13px; margin-top:12px; }
 </style>
 </head>
@@ -281,20 +284,122 @@ function route() {
 function questionCard(q, submit) {
   const el = document.createElement('div');
   el.className = 'card' + (q.urgency === 'high' ? ' high' : '');
-  let controls = '';
-  if (q.kind === 'confirm') controls = `<div class="row"><button class="primary" data-v="true">Yes</button><button data-v="false">No</button></div>`;
+  let controls = '', rich = null;
+  if (q.surface) { try { rich = renderSurface(q.surface, (action, values) => submit({ action, values })); } catch (e) { rich = null; } }
+  if (rich) controls = '';
+  else if (q.kind === 'confirm') controls = `<div class="row"><button class="primary" data-v="true">Yes</button><button data-v="false">No</button></div>`;
   else if (q.kind === 'choice') controls = `<div class="row">${q.options.map(o => `<button data-c="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div>`;
   else if (q.kind === 'form') controls = formFields(q.schema) + `<div class="row" style="margin-top:10px"><button class="primary" data-f>Send</button></div>`;
   else controls = `<textarea data-t></textarea><div class="row" style="margin-top:8px"><button class="primary" data-s>Send</button></div>`;
   el.innerHTML = `<div class="meta">${esc(q.agent || 'agent')} · ${ago(q.created)}${q.default !== undefined ? ' · default: ' + esc(JSON.stringify(q.default)) : ''}${q.heldBy ? ' · with its team leader first; you can answer it anyway' : ''}</div>
-    <div class="prompt">${esc(q.prompt)}</div>${q.surface ? '<div class="meta">This question has a rich (A2UI) view; shown here in simple form.</div>' : ''}
+    <div class="prompt">${esc(q.prompt)}</div>${q.surface && !rich ? '<div class="meta">This question has a rich (A2UI) view this page cannot show; shown here in simple form.</div>' : ''}
     ${controls}<div class="err"></div>`;
   const fail = e => el.querySelector('.err').textContent = e.message;
+  if (rich) { el.insertBefore(rich.el, el.querySelector('.err')); rich.onError(fail); }
   el.querySelectorAll('[data-v]').forEach(b => b.onclick = () => submit(b.dataset.v === 'true').catch(fail));
   el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => submit(b.dataset.c).catch(fail));
   el.querySelector('[data-s]')?.addEventListener('click', () => submit(el.querySelector('[data-t]').value).catch(fail));
   el.querySelector('[data-f]')?.addEventListener('click', () => submit(readForm(el, q.schema)).catch(fail));
   return el;
+}
+
+// renderSurface draws an agent's A2UI v0.9 surface (Basic Catalog: Column,
+// Row, Card, List, Text, Divider, TextField, CheckBox, ChoicePicker, Button).
+// A button's event answers {action, values}: its event name and every
+// input's value by component id, as the terminal inbox does. It throws on
+// anything else, and the question falls back to the simple form.
+function renderSurface(msgs, answer) {
+  if (!Array.isArray(msgs)) throw new Error('not a list of messages');
+  const comps = {}, data = {};
+  let errHandler = () => {};
+  const ptr = p => String(p).split('/').filter(Boolean).map(x => x.replace(/~1/g, '/').replace(/~0/g, '~'));
+  const get = p => ptr(p).reduce((o, k) => o == null ? undefined : o[k], data);
+  const set = (p, v) => {
+    const ks = ptr(p); if (!ks.length) return;
+    let o = data; for (const k of ks.slice(0, -1)) o = (o[k] ??= {});
+    o[ks[ks.length - 1]] = v;
+  };
+  for (const m of msgs) {
+    if (m.version !== 'v0.9') throw new Error('A2UI ' + m.version);
+    if (m.createSurface?.dataModel) Object.assign(data, m.createSurface.dataModel);
+    for (const c of m.updateComponents?.components || []) comps[c.id] = c;
+    const u = m.updateDataModel;
+    if (u) { if (!u.path || u.path === '/') Object.assign(data, u.value); else set(u.path, u.value); }
+  }
+  if (!comps.root) throw new Error('no root component');
+  const bound = v => v && typeof v === 'object' ? (v.path ?? v['@path']) : undefined;
+  const lit = v => { const b = bound(v); return b !== undefined ? get(b) : (v && typeof v === 'object' && 'literalString' in v ? v.literalString : v); };
+  const inputs = {}; // component id -> function returning its value
+  const label = t => { const l = document.createElement('label'); l.textContent = lit(t) ?? ''; return l; };
+  const draw = (id, depth = 0) => {
+    const c = comps[id];
+    if (!c || depth > 30) throw new Error('missing component ' + id);
+    const kids = list => (Array.isArray(list) ? list : list?.explicitList || []).map(k => draw(k, depth + 1));
+    const box = (cls, children) => { const d = document.createElement('div'); d.className = cls; children.forEach(x => d.append(x)); return d; };
+    switch (c.component) {
+      case 'Column': case 'List': return box('a2-col', kids(c.children));
+      case 'Row': return box('row a2-row', kids(c.children));
+      case 'Card': return box('a2-card', [draw(c.child, depth + 1)]);
+      case 'Divider': return document.createElement('hr');
+      case 'Text': {
+        const h = /^h[1-5]$/.test(c.variant || '');
+        const d = document.createElement('div'); d.className = h ? 'a2-h' : (c.variant === 'caption' ? 'meta' : 'a2-text');
+        d.textContent = lit(c.text) ?? ''; return d;
+      }
+      case 'TextField': {
+        const p = bound(c.value), long = c.variant === 'longText';
+        const i = document.createElement(long ? 'textarea' : 'input');
+        if (c.variant === 'number') i.type = 'number';
+        if (c.placeholder) i.placeholder = lit(c.placeholder);
+        i.value = (p ? get(p) : lit(c.value)) ?? '';
+        i.oninput = () => p && set(p, i.value);
+        inputs[c.id] = () => c.variant === 'number' ? (i.value === '' ? null : Number(i.value)) : i.value;
+        return box('a2-field', [label(c.label), i]);
+      }
+      case 'CheckBox': {
+        const p = bound(c.value), i = document.createElement('input');
+        i.type = 'checkbox'; i.style.width = 'auto'; i.checked = !!(p ? get(p) : lit(c.value));
+        i.onchange = () => p && set(p, i.checked);
+        inputs[c.id] = () => i.checked;
+        const l = label(c.label); l.prepend(i, ' '); return l;
+      }
+      case 'ChoicePicker': {
+        const p = bound(c.value), multi = c.variant === 'multipleSelection';
+        const opts = (Array.isArray(c.options) ? c.options : []).map(o => ({ label: String(lit(o.label) ?? o.value), value: String(o.value) }));
+        let cur = p ? get(p) : lit(c.value); cur = Array.isArray(cur) ? cur.map(String) : cur == null || cur === '' ? [] : [String(cur)];
+        if (multi) {
+          const boxes = opts.map(o => { const l = document.createElement('label'); l.className = 'a2-opt';
+            const i = document.createElement('input'); i.type = 'checkbox'; i.style.width = 'auto'; i.value = o.value; i.checked = cur.includes(o.value);
+            l.append(i, ' ' + o.label); return l; });
+          const read = () => boxes.map(l => l.firstChild).filter(i => i.checked).map(i => i.value);
+          boxes.forEach(l => l.firstChild.onchange = () => p && set(p, read()));
+          inputs[c.id] = read;
+          return box('a2-field', [label(c.label), ...boxes]);
+        }
+        const sel = document.createElement('select');
+        sel.innerHTML = (cur.length ? '' : '<option value="">Choose…</option>') + opts.map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
+        if (cur.length) sel.value = cur[0];
+        sel.onchange = () => p && set(p, sel.value ? [sel.value] : []);
+        inputs[c.id] = () => sel.value;
+        return box('a2-field', [label(c.label), sel]);
+      }
+      case 'Button': {
+        const b = document.createElement('button');
+        if (c.variant === 'primary' || c.primary) b.className = 'primary';
+        b.append(c.child ? draw(c.child, depth + 1) : document.createTextNode(lit(c.label) ?? 'OK'));
+        const name = c.action?.event?.name;
+        if (!name) throw new Error('button without an event');
+        b.onclick = () => {
+          const values = {}; for (const [k, f] of Object.entries(inputs)) values[k] = f();
+          Promise.resolve(answer(name, values)).catch(e => errHandler(e));
+        };
+        return b;
+      }
+      default: throw new Error('unsupported component ' + c.component);
+    }
+  };
+  const el = draw('root');
+  return { el, onError: f => errHandler = f };
 }
 
 function formFields(schema) {
