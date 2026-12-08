@@ -1,5 +1,9 @@
 # Documentation update log
 
+## 2026-12-09
+
+* **Update**: [Agent teams](agent-teams.md): `PATCH /api/teams/{team}` with agents makes a team agents formed a standing team, keeping its leader; before, only standing teams could be changed, so a team a lead session formed could not get agents.
+
 ## 2026-12-08
 
 * **Update**: README: an answer can carry a `comment` (up to 2000 characters) that `ask_user` and `await_answer` return to the agent.
