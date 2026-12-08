@@ -164,9 +164,9 @@ new leader are told. Your choice is **pinned**:
 **Questions.** A subordinate's ordinary `ask_user` goes to the leader first, as a
 `from_agents` message of kind `question`. The leader:
 
-- answers it with `team_question answer`, only what it knows for sure; the answer
-  shows as "answered by … (team leader) via team" to the asking agent and in
-  your inbox;
+- answers it with `team_question answer`, only what it knows for sure,
+  optionally with a `comment` for the asking agent; the answer shows as
+  "answered by … (team leader) via team" to the asking agent and in your inbox;
 - or forwards it to you with `team_question forward`, optionally with a note
   that is added to the question.
 
@@ -278,7 +278,9 @@ sessions. Give the token to phei and the spawner only, not to agents.
 connection are separate sessions to phei. The plugin's MCP server runs
 `phei mcp-headers` as its `headersHelper`, which names the Claude process
 (`X-Phei-Proc`, `host:pid`) as `phei hook` does, so the agent's team tools act
-as the hook session in the team; only a connection naming the same agent
+as the hook session in the team, and `ask_user`, `await_answer` and
+`cancel_question` file and find questions under it (`cc-…`, Claude's
+conversation), also after an MCP reconnect; only a connection naming the same agent
 (`X-Phei-Agent`) is linked. Without it, an agent started for a team
 (`$PHEI_TEAM`) does not see its team through MCP.
 

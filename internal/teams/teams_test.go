@@ -132,10 +132,10 @@ func TestQuestionsGoThroughTheLeader(t *testing.T) {
 	if len(got) != 1 || got[0].Kind != broker.MsgQuestion || got[0].QuestionID != q.ID || !strings.Contains(got[0].Text, "2. MySQL (id my)") {
 		t.Fatalf("leader got %+v", got)
 	}
-	if _, err := m.AnswerQuestion(ctx, "alice", "other", q.ID, json.RawMessage(`"pg"`)); !errors.Is(err, ErrForbidden) {
+	if _, err := m.AnswerQuestion(ctx, "alice", "other", q.ID, json.RawMessage(`"pg"`), ""); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("a stranger answered: %v", err)
 	}
-	v, err := m.AnswerQuestion(ctx, "alice", "lead", q.ID, json.RawMessage(`"pg"`))
+	v, err := m.AnswerQuestion(ctx, "alice", "lead", q.ID, json.RawMessage(`"pg"`), "")
 	if err != nil || v.Status != broker.StatusAnswered || v.Answer.Via != "team" || !strings.Contains(v.Answer.By, "team leader") {
 		t.Fatalf("answer: %+v %v", v, err)
 	}

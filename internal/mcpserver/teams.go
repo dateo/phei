@@ -84,7 +84,7 @@ type AgentInfo struct {
 }
 
 func (s *Server) teamStatus(ctx context.Context, req *mcp.CallToolRequest, _ TeamStatusIn) (*mcp.CallToolResult, TeamStatusOut, error) {
-	sid, err := s.teamSession(req)
+	sid, err := s.agentSession(req)
 	if err != nil {
 		return nil, TeamStatusOut{}, err
 	}
@@ -127,7 +127,7 @@ type MembershipOut struct {
 }
 
 func (s *Server) teamMembership(ctx context.Context, req *mcp.CallToolRequest, in MembershipIn) (*mcp.CallToolResult, MembershipOut, error) {
-	sid, err := s.teamSession(req)
+	sid, err := s.agentSession(req)
 	if err != nil {
 		return nil, MembershipOut{}, err
 	}
@@ -173,7 +173,7 @@ type SentOut struct {
 }
 
 func (s *Server) teamMessage(ctx context.Context, req *mcp.CallToolRequest, in TeamMessageIn) (*mcp.CallToolResult, SentOut, error) {
-	sid, err := s.teamSession(req)
+	sid, err := s.agentSession(req)
 	if err != nil {
 		return nil, SentOut{}, err
 	}
@@ -199,7 +199,7 @@ type TaskOut struct {
 }
 
 func (s *Server) teamTask(ctx context.Context, req *mcp.CallToolRequest, in TeamTaskIn) (*mcp.CallToolResult, TaskOut, error) {
-	sid, err := s.teamSession(req)
+	sid, err := s.agentSession(req)
 	if err != nil {
 		return nil, TaskOut{}, err
 	}
@@ -232,7 +232,7 @@ type TeamSpawnIn struct {
 }
 
 func (s *Server) teamSpawn(ctx context.Context, req *mcp.CallToolRequest, in TeamSpawnIn) (*mcp.CallToolResult, TaskOut, error) {
-	sid, err := s.teamSession(req)
+	sid, err := s.agentSession(req)
 	if err != nil {
 		return nil, TaskOut{}, err
 	}
@@ -254,12 +254,12 @@ func (s *Server) teamSpawn(ctx context.Context, req *mcp.CallToolRequest, in Tea
 // as phei mcp-headers sends it.
 const procHeader = "X-Phei-Proc"
 
-// teamSession is the session the team tools act as: the hook session of
-// the same Claude process and agent, which is the one in a team, else the
-// MCP connection's own.
-func (s *Server) teamSession(req *mcp.CallToolRequest) (string, error) {
+// agentSession is the session the team and question tools act as: the hook
+// session of the same Claude process and agent (cc-…, the one in a team and
+// in Claude's conversation), else the MCP connection's own.
+func (s *Server) agentSession(req *mcp.CallToolRequest) (string, error) {
 	sid, err := s.session(req)
-	if err != nil || req.Extra == nil {
+	if err != nil || req.Extra == nil || s.teams == nil {
 		return sid, err
 	}
 	agent := req.Extra.Header.Get(agentHeader)
@@ -277,10 +277,11 @@ type TeamQuestionIn struct {
 	QuestionID string `json:"question_id"`
 	Answer     any    `json:"answer,omitempty" jsonschema:"answer: as the human would give it to ask_user"`
 	Note       string `json:"note,omitempty" jsonschema:"forward: context for the human"`
+	Comment    string `json:"comment,omitempty" jsonschema:"answer: an optional comment for the asking agent"`
 }
 
 func (s *Server) teamQuestion(ctx context.Context, req *mcp.CallToolRequest, in TeamQuestionIn) (*mcp.CallToolResult, AnswerOut, error) {
-	sid, err := s.teamSession(req)
+	sid, err := s.agentSession(req)
 	if err != nil {
 		return nil, AnswerOut{}, err
 	}
@@ -292,7 +293,7 @@ func (s *Server) teamQuestion(ctx context.Context, req *mcp.CallToolRequest, in 
 		if rerr != nil || len(value) == 0 {
 			return nil, AnswerOut{}, fmt.Errorf("%w: give an answer", broker.ErrInvalid)
 		}
-		v, err = s.teams.AnswerQuestion(ctx, p, sid, in.QuestionID, value)
+		v, err = s.teams.AnswerQuestion(ctx, p, sid, in.QuestionID, value, in.Comment)
 	case "forward":
 		v, err = s.teams.ForwardQuestion(p, sid, in.QuestionID, in.Note)
 	default:

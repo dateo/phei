@@ -196,7 +196,7 @@ func TestTheLeaderCannotAnswerItsOwnApproval(t *testing.T) {
 	b, m, _, _ := spawnTeam(t, "")
 	_, _ = m.Spawn("alice", "lead", "claude-2", "Fix the tests", "Make go test pass.")
 	q := approval(t, b)
-	if _, err := m.AnswerQuestion(context.Background(), "alice", "lead", q.ID, json.RawMessage("true")); !errors.Is(err, ErrForbidden) {
+	if _, err := m.AnswerQuestion(context.Background(), "alice", "lead", q.ID, json.RawMessage("true"), ""); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("leader answered its approval: %v", err)
 	}
 	if _, err := m.ForwardQuestion("alice", "lead", q.ID, ""); !errors.Is(err, ErrForbidden) {

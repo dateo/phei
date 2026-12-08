@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dateo/phei/internal/config"
 	"github.com/dateo/phei/pkg/driver"
@@ -558,8 +559,13 @@ func (b *Broker) Release(id, note string) (QuestionView, error) {
 
 // AnswerAsAgent settles a question with an answer an agent gave, such as a
 // team leader for its subordinate: by names the agent for whoever reads the
-// answer. The agent's session must belong to the question's user.
-func (b *Broker) AnswerAsAgent(ctx context.Context, id, sessionID, by string, value json.RawMessage) (QuestionView, error) {
+// answer, comment is what it adds for the asker. The agent's session must
+// belong to the question's user.
+func (b *Broker) AnswerAsAgent(ctx context.Context, id, sessionID, by string, value json.RawMessage, comment string) (QuestionView, error) {
+	comment, err := checkComment(comment)
+	if err != nil {
+		return QuestionView{}, err
+	}
 	b.mu.Lock()
 	s, err := b.session(sessionID)
 	q, ok := b.questions[id]
@@ -572,7 +578,7 @@ func (b *Broker) AnswerAsAgent(ctx context.Context, id, sessionID, by string, va
 	if err := validate(kind, options, value); err != nil {
 		return QuestionView{}, err
 	}
-	return b.settle(q, StatusAnswered, &Answer{Value: value, By: by, Via: "team", At: b.now()})
+	return b.settle(q, StatusAnswered, &Answer{Value: value, Comment: comment, By: by, Via: "team", At: b.now()})
 }
 
 func checkAsk(req *AskRequest) error {
@@ -728,6 +734,19 @@ func (b *Broker) Question(principal, id string) (QuestionView, error) {
 // Answer settles a question with value from responder (a user id) via a
 // channel. Only the question's own user may answer; the first answer wins.
 func (b *Broker) Answer(ctx context.Context, id, responder, via string, value json.RawMessage) (QuestionView, error) {
+	return b.AnswerWithComment(ctx, id, responder, via, value, "")
+}
+
+// MaxComment is the longest comment an answer takes, in characters.
+const MaxComment = 2000
+
+// AnswerWithComment is Answer with a comment from the responder that goes to
+// the asking agent along with the value.
+func (b *Broker) AnswerWithComment(ctx context.Context, id, responder, via string, value json.RawMessage, comment string) (QuestionView, error) {
+	comment, err := checkComment(comment)
+	if err != nil {
+		return QuestionView{}, err
+	}
 	b.mu.Lock()
 	q, ok := b.questions[id]
 	if !ok || q.Principal != responder {
@@ -739,7 +758,7 @@ func (b *Broker) Answer(ctx context.Context, id, responder, via string, value js
 	if err := validate(kind, options, value); err != nil {
 		return QuestionView{}, err
 	}
-	return b.settle(q, StatusAnswered, &Answer{Value: value, By: responder, Via: via, At: b.now()})
+	return b.settle(q, StatusAnswered, &Answer{Value: value, Comment: comment, By: responder, Via: via, At: b.now()})
 }
 
 // AnswerFromDriver takes an answer a driver received, after mapping the
@@ -898,6 +917,15 @@ func (b *Broker) publish(principal string, ev Event) {
 }
 
 // validate checks an answer against the question's kind.
+// checkComment trims an answer's comment and refuses one over MaxComment.
+func checkComment(c string) (string, error) {
+	c = strings.TrimSpace(c)
+	if utf8.RuneCountInString(c) > MaxComment {
+		return "", fmt.Errorf("%w: comment is longer than %d characters", ErrInvalid, MaxComment)
+	}
+	return c, nil
+}
+
 func validate(kind string, options []driver.Option, value json.RawMessage) error {
 	var v any
 	if err := json.Unmarshal(value, &v); err != nil {

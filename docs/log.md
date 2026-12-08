@@ -1,5 +1,11 @@
 # Documentation update log
 
+## 2026-12-08
+
+* **Update**: README: an answer can carry a `comment` (up to 2000 characters) that `ask_user` and `await_answer` return to the agent.
+* **Update**: [Agent teams](agent-teams.md): `team_question answer` takes an optional `comment` for the asking agent.
+* **Update**: [Agent teams](agent-teams.md): `ask_user`, `await_answer` and `cancel_question` act as the hook session of the same Claude process, like the team tools, so a question belongs to Claude's conversation (`cc-…`). Before, they used the MCP connection's own session, and a question asked after an MCP reconnect had no conversation.
+
 ## 2026-12-07
 
 * **Update**: [Agent teams](agent-teams.md): the spawn request carries the task's title, so the spawner can name the session after it.

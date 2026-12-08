@@ -140,7 +140,7 @@ func TestRestartKeepsOpenQuestionsAndRuns(t *testing.T) {
 	if _, err := b2.Progress(ctx, "s2", run.ID, "half way", "", 50); err != nil {
 		t.Fatalf("progress on a restored run: %v", err)
 	}
-	if _, err := b2.Answer(ctx, q.ID, "alice", "inbox", json.RawMessage("true")); err != nil {
+	if _, err := b2.AnswerWithComment(ctx, q.ID, "alice", "inbox", json.RawMessage("true"), "go ahead"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := b2.Await(ctx, "s2", q.ID, time.Second)
@@ -162,7 +162,7 @@ func TestRestartKeepsOpenQuestionsAndRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err = b3.Await(ctx, "s3", q.ID, 0)
-	if err != nil || got.Status != broker.StatusAnswered || string(got.Answer.Value) != "true" {
+	if err != nil || got.Status != broker.StatusAnswered || string(got.Answer.Value) != "true" || got.Answer.Comment != "go ahead" {
 		t.Fatalf("after second restart: %v %+v", err, got)
 	}
 }
