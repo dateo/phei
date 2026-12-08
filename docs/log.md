@@ -2,6 +2,7 @@
 
 ## 2026-12-08
 
+* **New**: README: `POST /api/sessions/{session}/questions`, `GET /api/questions/{id}` and `DELETE /api/questions/{id}`: a client such as marathon asks for a session and follows the question; questions carry a `source`.
 * **Update**: README: an answer can carry a `comment` (up to 2000 characters) that `ask_user` and `await_answer` return to the agent.
 * **Update**: [Agent teams](agent-teams.md): `team_question answer` takes an optional `comment` for the asking agent.
 * **Update**: [Agent teams](agent-teams.md): `ask_user`, `await_answer` and `cancel_question` act as the hook session of the same Claude process, like the team tools, so a question belongs to Claude's conversation (`cc-…`). Before, they used the MCP connection's own session, and a question asked after an MCP reconnect had no conversation.
