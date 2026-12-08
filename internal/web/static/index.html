@@ -5,14 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>phei inbox</title>
 <link rel="stylesheet" href="/dateo/tokens.css">
-<script>
-  // The tokens switch on data-theme: follow the browser's light or dark setting.
-  (() => {
-    const q = matchMedia('(prefers-color-scheme: dark)');
-    const set = () => document.documentElement.setAttribute('data-theme', q.matches ? 'dark' : 'light');
-    set(); q.addEventListener('change', set);
-  })();
-</script>
 <style>
   /* Colours and type from the dateo tokens (/dateo/tokens.css, from @dateo/tokens). */
   :root { --bg:var(--bg-page); --card:var(--bg-surface); --muted:var(--fg-muted); --line:var(--border); --accent:var(--brand); --ok:var(--success); --bad:var(--danger); --warn:var(--warning); }

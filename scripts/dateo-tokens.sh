@@ -3,7 +3,7 @@
 # into internal/web/static/dateo/ (embedded, served at /dateo/). To update:
 # raise VERSION and run this from the repository root. Never edit the copies.
 set -eu
-VERSION=0.1.1
+VERSION=0.1.2
 out=internal/web/static/dateo
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

@@ -1,5 +1,6 @@
 /* dateo Design System tokens: generated from tokens.json, do not edit by hand. */
 :root, [data-theme="light"] {
+  color-scheme: light;
   --bg-page: #f4f6f9;
   --bg-surface: #ffffff;
   --bg-subtle: #eef1f5;
@@ -50,6 +51,7 @@
   --scrim: rgba(15,23,36,0.28);
 }
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg-page: #0d121c;
   --bg-surface: #141a26;
   --bg-subtle: #1a2130;
@@ -98,6 +100,59 @@
   --shadow-md: 0 4px 12px rgba(0,0,0,0.5);
   --shadow-lg: 0 16px 40px rgba(0,0,0,0.6);
   --scrim: rgba(0,0,0,0.5);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --bg-page: #0d121c;
+    --bg-surface: #141a26;
+    --bg-subtle: #1a2130;
+    --bg-sunken: #0a0e16;
+    --bg-hover: #1e2738;
+    --bg-selected: #1b2c4b;
+    --border: #283143;
+    --border-strong: #3e4a60;
+    --control-border: #6a778e;
+    --fg: #e8ecf2;
+    --fg-muted: #b3bdcb;
+    --fg-subtle: #8d98aa;
+    --brand: #5c95f2;
+    --brand-hover: #7eabf5;
+    --brand-ink: #0a1222;
+    --brand-soft: #18294a;
+    --success: #4cc27f;
+    --success-soft: #123222;
+    --warning: #e5a740;
+    --warning-soft: #3a2a10;
+    --danger: #f2726a;
+    --danger-soft: #3d1816;
+    --verdict-allow: var(--success);
+    --verdict-block: var(--danger);
+    --verdict-reject: #f0915a;
+    --verdict-inspect: #a98bf0;
+    --focus: var(--brand);
+    --nav-bg: #090d15;
+    --nav-fg: #c5cedb;
+    --nav-fg-active: #ffffff;
+    --nav-hover: #151d2b;
+    --nav-section: #7a879b;
+    --chart-1: #5c95f2;
+    --chart-2: #3cc7b4;
+    --chart-3: #f0a536;
+    --chart-4: #e27ab8;
+    --chart-5: #8fa0f0;
+    --chart-6: #93c45a;
+    --chart-7: #ee8c70;
+    --chart-8: #9aa6b8;
+    --chart-grid: #222b3b;
+    --figure-ground: #ffffff;
+    --figure-ink: #121823;
+    --qr-ground: var(--figure-ground);
+    --shadow-sm: 0 1px 2px rgba(0,0,0,0.4);
+    --shadow-md: 0 4px 12px rgba(0,0,0,0.5);
+    --shadow-lg: 0 16px 40px rgba(0,0,0,0.6);
+    --scrim: rgba(0,0,0,0.5);
+  }
 }
 :root {
   --space-1: 4px;
