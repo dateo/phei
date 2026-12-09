@@ -195,7 +195,7 @@ team** (`$PHEI_TEAM` holding the team's id) or you add it.
 | Request | What it does |
 |---|---|
 | `POST /api/teams` `{"name", "agents": [...], "leaderAgent"}` | make a standing team; the name is unique among your teams (letters, digits, `.`, `_`, `-`) |
-| `PATCH /api/teams/{team}` `{"name"?, "agents"?, "leaderAgent"?, "spawn"?}` | rename it, change its agents (sessions of agents taken out leave, and are told), choose another leader agent, set how its leader may start sessions (below) |
+| `PATCH /api/teams/{team}` `{"name"?, "agents"?, "leaderAgent"?, "spawn"?}` | rename it, change its agents (sessions of agents taken out leave, and are told), choose another leader agent, set how its leader may start sessions (below). A team agents formed (no agents yet) becomes a standing team when it gets agents; its leader and the members of those agents stay |
 | `DELETE /api/teams/{team}` | delete it: its sessions leave and are told, its tasks are dropped |
 | `POST /api/teams/{team}/members` `{"session_id"}` | add a running session of one of its agents (out of the team it was in) |
 | `DELETE /api/teams/{team}/members/{session}` | take a session out |

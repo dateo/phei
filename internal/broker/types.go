@@ -84,6 +84,9 @@ type AskRequest struct {
 	// phei delivers it to the human only when the leader forwards it (see
 	// Release), or answers nothing if the leader does (AnswerAsAgent).
 	HoldFor string
+	// Source says who asks when it is not the agent itself: "turn" for a
+	// client asking about a finished turn's open points (marathon).
+	Source string
 }
 
 // Answer is a settled question's answer.
@@ -113,7 +116,9 @@ type QuestionView struct {
 	Sensitive bool            `json:"sensitive,omitempty"`
 	// HeldBy is the team leader's session the question waits with before it
 	// goes to the human; "" once it went out.
-	HeldBy  string     `json:"heldBy,omitempty"`
+	HeldBy string `json:"heldBy,omitempty"`
+	// Source is AskRequest.Source: "" for an agent's own question.
+	Source  string     `json:"source,omitempty"`
 	Created time.Time  `json:"created"`
 	Expires time.Time  `json:"expires"`
 	Status  string     `json:"status"`

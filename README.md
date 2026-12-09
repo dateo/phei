@@ -53,6 +53,13 @@ up to 2000 characters), and `ask_user`/`await_answer` return it as `comment`
 next to the `answer`. "No: DNS alone won't do, the firewall must change too"
 fits a yes/no question that way.
 
+A client can also ask on an agent's behalf, with the user's token:
+`POST /api/sessions/{session}/questions` takes `prompt`, `kind`, `options`,
+`schema`, `timeout_seconds`, `urgency` and a `source` naming who asks (marathon
+asks about a finished turn's open points with `"source": "turn"`). It follows
+the question with `GET /api/questions/{id}` (status and answer) and withdraws it
+with `DELETE /api/questions/{id}` once the matter is settled elsewhere.
+
 ## Many sessions, many users
 
 ```mermaid

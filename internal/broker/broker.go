@@ -494,7 +494,7 @@ func (b *Broker) Ask(ctx context.Context, sessionID string, req AskRequest) (Que
 			ID: newID("q"), SessionID: s.ID, Agent: s.Agent, Principal: s.Principal,
 			Prompt: req.Prompt, Kind: req.Kind, Options: req.Options, Schema: req.Schema,
 			Surface: req.Surface, Default: req.Default, Urgency: normUrgency(req.Urgency),
-			Sensitive: req.Sensitive, HeldBy: req.HoldFor, Created: now, Expires: now.Add(req.Timeout), Status: StatusPending,
+			Sensitive: req.Sensitive, HeldBy: req.HoldFor, Source: req.Source, Created: now, Expires: now.Add(req.Timeout), Status: StatusPending,
 		},
 		done:      make(chan struct{}),
 		onTimeout: req.OnTimeout,
