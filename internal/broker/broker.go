@@ -43,6 +43,7 @@ type Broker struct {
 	onClose   []func(id string)
 	inTeam    func(sessionID string) bool
 	sessions  map[string]*Session
+	creds     map[string]string // session → the credential bound to it (credential.go)
 	runs      map[string]*run
 	questions map[string]*question
 	subs      map[string]map[chan Event]struct{}
@@ -581,9 +582,34 @@ func (b *Broker) AnswerAsAgent(ctx context.Context, id, sessionID, by string, va
 	return b.settle(q, StatusAnswered, &Answer{Value: value, Comment: comment, By: by, Via: "team", At: b.now()})
 }
 
+// Limits of a question: each is kept in memory and on disk until it
+// settles, and sent to every channel.
+const (
+	maxPrompt  = 32 << 10
+	maxSchema  = 64 << 10
+	maxSurface = 256 << 10
+	maxOptions = 50
+	maxOption  = 1 << 10
+)
+
 func checkAsk(req *AskRequest) error {
 	if strings.TrimSpace(req.Prompt) == "" {
 		return fmt.Errorf("%w: prompt is required", ErrInvalid)
+	}
+	switch {
+	case len(req.Prompt) > maxPrompt:
+		return fmt.Errorf("%w: the prompt is longer than %d bytes", ErrInvalid, maxPrompt)
+	case len(req.Schema) > maxSchema:
+		return fmt.Errorf("%w: the schema is larger than %d bytes", ErrInvalid, maxSchema)
+	case len(req.Surface) > maxSurface:
+		return fmt.Errorf("%w: the surface is larger than %d bytes", ErrInvalid, maxSurface)
+	case len(req.Options) > maxOptions:
+		return fmt.Errorf("%w: more than %d options", ErrInvalid, maxOptions)
+	}
+	for _, o := range req.Options {
+		if len(o.ID) > maxOption || len(o.Label) > maxOption {
+			return fmt.Errorf("%w: an option is longer than %d bytes", ErrInvalid, maxOption)
+		}
 	}
 	switch req.Kind {
 	case "":

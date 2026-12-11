@@ -287,10 +287,27 @@ conversation), also after an MCP reconnect; only a connection naming the same ag
 ### Who may change teams
 
 With **`admin_sha256`** set for a user, only those tokens (for example a UI
-acting for the user) and a login to the web inbox may make, change or delete
-teams, move sessions and choose leaders; the user's other tokens (their
-agents') may only read teams. Without `admin_sha256`, every token of the user
-may, as before.
+acting for the user), a login to the web inbox with one of them, and an OIDC
+login may make, change or delete teams, move sessions and choose leaders; the
+user's other tokens (their agents') may only read teams.
+
+The same credentials are the only ones that act as the human: read the inbox
+and the event stream, answer questions (including the permission prompts of
+Claude Code sessions), send `stop`, `status` and `prompt` messages to
+sessions, manage tokens and change settings. An agent's token can do none of
+this, so a prompt-injected agent cannot answer its peers' questions or prompt
+them in your name. `/api/login` refuses an agent's token for a user with
+admin tokens.
+
+Without `admin_sha256`, phei cannot tell your tokens apart: every token of the
+user counts as the user, as before, and any of your agents can act as you.
+`phei serve` warns about such users. Set `admin_sha256` whenever agents run
+code or read content you do not fully trust.
+
+A Claude Code hook session belongs to the token that opened it: another token
+of the same user cannot send hook events for it, end it, or claim its Claude
+process to act as it (for example as its team's leader). Give each agent its
+own token for this to separate them.
 
 ## Keeping a team's turns off your phone
 

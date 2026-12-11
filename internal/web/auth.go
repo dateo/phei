@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -189,7 +190,7 @@ func (s *Server) readLoginState(r *http.Request) (loginState, error) {
 		return loginState{}, errors.New("no login state")
 	}
 	val, sig, ok := strings.Cut(c.Value, ".")
-	if !ok || sig != s.sign("l", val) {
+	if !ok || !hmac.Equal([]byte(sig), []byte(s.sign("l", val))) {
 		return loginState{}, errors.New("login state not signed by us")
 	}
 	b, err := base64.RawURLEncoding.DecodeString(val)

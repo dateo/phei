@@ -141,6 +141,11 @@ func (h *ClaudeCode) Handle(ctx context.Context, principal string, body []byte, 
 		wait = h.MaxWait
 	}
 	sid := "cc-" + in.SessionID
+	// The token that opened the session keeps it: another agent's token
+	// cannot end it, or tie it to its own Claude process to act as it.
+	if err := h.b.BindCredential(sid, principal, broker.CredentialFrom(ctx)); err != nil {
+		return nil, err
+	}
 	if in.Event == "SessionEnd" {
 		h.mu.Lock()
 		if s := h.sessions[sid]; s != nil {

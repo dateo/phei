@@ -68,6 +68,9 @@ const maxPromptLen = 8000
 // or for a run (and so its session). A message for a run also reaches a
 // later session of the same user that reports on the run, such as an agent
 // that reconnected after a phei restart.
+// maxWaiting is how many undelivered messages a session may have.
+const maxWaiting = 100
+
 func (b *Broker) SendMessage(principal, sessionID, runID, kind, text string) (Message, error) {
 	switch kind {
 	case MsgStop, MsgStatus:
@@ -103,6 +106,20 @@ func (b *Broker) SendMessage(principal, sessionID, runID, kind, text string) (Me
 	if runID == "" && s.Closed {
 		b.mu.Unlock()
 		return Message{}, fmt.Errorf("%w: the agent of session %s is no longer connected", ErrSettled, sessionID)
+	}
+	if len(text) > maxPrompt {
+		b.mu.Unlock()
+		return Message{}, fmt.Errorf("%w: the text is longer than %d bytes", ErrInvalid, maxPrompt)
+	}
+	waiting := 0
+	for _, x := range b.messages {
+		if x.Delivered == nil && x.SessionID == sessionID {
+			waiting++
+		}
+	}
+	if waiting >= maxWaiting {
+		b.mu.Unlock()
+		return Message{}, fmt.Errorf("%w: %d messages already wait for session %s", ErrInvalid, waiting, sessionID)
 	}
 	m := &Message{ID: newID("m"), Kind: kind, Text: text, From: principal, SessionID: sessionID, RunID: runID, Created: b.now()}
 	b.messages = append(b.messages, m)
