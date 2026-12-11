@@ -543,6 +543,19 @@ Next:
 
 - running the channel drivers against the real services
 
+## What security scanners report
+
+Automated scanners for MCP servers (such as m8ven.ai) grade phei C, with no critical findings or
+warnings. Two things they may point at:
+
+- **Instructions in the MCP server's text.** phei's instructions tell the agent to follow `prompt`
+  messages that arrive as `from_human`. phei only delivers a message as `from_human` after checking
+  that it comes from the human the agent works for, whether logged in to the inbox or through a
+  signed answer link; messages from other agents arrive separately as `from_agents` and are
+  described as requests, not instructions.
+- **Third-party code in CI.** The GitHub Actions in `.github/workflows` are pinned to commit SHAs,
+  and Dependabot keeps them current.
+
 ## Contributing and reporting bugs
 
 Report a bug with the [bug report template](https://github.com/dateo/phei/issues/new?template=bug_report.yml);
