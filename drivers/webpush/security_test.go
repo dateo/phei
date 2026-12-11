@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -98,5 +99,31 @@ func TestEndpointAloneDoesNotTakeOverABrowser(t *testing.T) {
 	// Alice herself may renew her browser's keys.
 	if _, err := d.Subscribe("alice", "https://push.example/x", mallory.p256dh(), mallory.authKey(), ""); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestPushThroughAProxy: an endpoint the proxy settings send through a
+// proxy goes there, but literal internal addresses are still refused.
+func TestPushThroughAProxy(t *testing.T) {
+	var got string
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Method + " " + r.Host
+		w.WriteHeader(http.StatusForbidden) // a CONNECT the proxy refuses
+	}))
+	defer proxy.Close()
+	pu, _ := url.Parse(proxy.URL)
+	c := pushClient(func(*url.URL) (*url.URL, error) { return pu, nil })
+	if _, err := c.Post("https://push.example.com/x", "text/plain", nil); err == nil || got != "CONNECT push.example.com:443" {
+		t.Fatalf("not sent through the proxy: %v, proxy saw %q", err, got)
+	}
+	got = ""
+	for _, u := range []string{"https://127.0.0.1/x", "https://[::1]/x", "https://10.0.0.1/x", "https://localhost/x"} {
+		if _, err := c.Post(u, "text/plain", nil); err == nil || !strings.Contains(err.Error(), "not a public address") || got != "" {
+			t.Fatalf("%s through the proxy: %v (proxy saw %q)", u, err, got)
+		}
+	}
+	direct := pushClient(func(*url.URL) (*url.URL, error) { return nil, nil })
+	if _, err := direct.Post(proxy.URL, "text/plain", nil); err == nil || !strings.Contains(err.Error(), "not a public address") {
+		t.Fatalf("direct to loopback: %v", err)
 	}
 }

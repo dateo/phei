@@ -65,9 +65,11 @@ shows the rest.
   from there.
 - phei must reach the push services over https: `fcm.googleapis.com`,
   `updates.push.services.mozilla.com`, `web.push.apple.com`, `*.notify.windows.com`.
-  It connects to them directly, without an `HTTPS_PROXY`, and only to public addresses: a
-  browser chooses its push endpoint, so phei refuses endpoints that resolve to loopback, private,
-  link-local or carrier-grade NAT addresses, and does not follow redirects.
+  A browser chooses its push endpoint, so phei does not follow redirects, and when it connects
+  directly it refuses endpoints that resolve to loopback, private, link-local or carrier-grade
+  NAT addresses. With `HTTPS_PROXY` set (and the endpoint not in `NO_PROXY`), pushes go
+  through the proxy: the proxy resolves the name, so phei only refuses endpoints written as
+  such an address or as `localhost`, and the proxy should refuse internal destinations itself.
 
 ## Keys
 

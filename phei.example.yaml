@@ -62,7 +62,6 @@ users:
     #   - 0000000000000000000000000000000000000000000000000000000000000000
     # Who alice is on each channel. Answers are only taken from these.
     addresses:
-      echo: alice@echo
       # teams: 29:1a2b...
       # mail: alice@example.com
     # Where alice hears from her agents. A route without events gets
@@ -70,8 +69,6 @@ users:
     # or routes that list it. `after` escalates questions still open by then.
     routes:
       - driver: inbox
-      - driver: echo
-        events: [ask, end:failure]
       # - driver: teams
       #   events: [ask, end]
       #   after: 15m
@@ -83,13 +80,6 @@ users:
       #   after: 1h
 
 drivers:
-  # The demo plugin (examples/phei-driver-echo): it logs deliveries and
-  # takes answers on /inbound/echo/answer only with
-  # "Authorization: Bearer $PHEI_ECHO_SECRET". Whoever has that secret can
-  # answer as any echo address, so do not run it in production.
-  echo:
-    prefix: "[phei] "
-    # secret_env: PHEI_ECHO_SECRET
   # Teams and Outlook, see docs/microsoft.md. Users need
   # addresses.teams (Entra object id) and addresses.outlook (mailbox).
   # Slack, see docs/slack.md. Users need addresses.slack (their member id).
