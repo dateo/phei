@@ -39,7 +39,7 @@ interfaces of the container:
 ```yaml
 listen: 0.0.0.0:7777
 public_url: https://phei.example.org    # how people and channels reach it
-secret: <random>                        # openssl rand -base64 32
+secret: <random>                        # openssl rand -base64 32; or secret_env: PHEI_SECRET
 plugin_dir: /usr/lib/phei/plugins
 state_file: /var/lib/phei/phei.db
 

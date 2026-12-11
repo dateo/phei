@@ -102,7 +102,7 @@ func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler
 	if s.mcpWrap != nil {
 		mcpHandler = s.mcpWrap(streamable)
 	}
-	mux.Handle("/mcp", auth.RequireBearerToken(s.verifyToken, nil)(mcpHandler))
+	mux.Handle("/mcp", auth.RequireBearerToken(s.verifyToken, nil)(bindMCPSessions(mcpHandler)))
 
 	mux.HandleFunc("GET /api/auth", s.authOptions)
 	mux.HandleFunc("GET /auth/login", s.oidcStart)

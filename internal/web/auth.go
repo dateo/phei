@@ -166,7 +166,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	claim := s.oidc.cfg.Claim
 	value, _ := claims[claim].(string)
-	if v, ok := claims["email_verified"].(bool); claim == "email" && ok && !v {
+	if v, ok := claims["email_verified"].(bool); claim == "email" && (ok && !v || !ok && s.oidc.cfg.RequireVerifiedEmail) {
 		value = ""
 	}
 	u := s.cfg.UserByOIDC(value)

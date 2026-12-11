@@ -86,6 +86,20 @@ func (r *rest) do(ctx context.Context, method, path string, body, out any) error
 	return json.Unmarshal(raw, out)
 }
 
+// username is the current username of the user with id userID.
+func (r *rest) username(ctx context.Context, userID string) (string, error) {
+	var out struct {
+		User rcUser `json:"user"`
+	}
+	if err := r.do(ctx, http.MethodGet, "/api/v1/users.info?userId="+url.QueryEscape(userID), nil, &out); err != nil {
+		return "", err
+	}
+	if out.User.Username == "" {
+		return "", fmt.Errorf("no user %s", userID)
+	}
+	return out.User.Username, nil
+}
+
 // dm opens (or finds) the bot's direct message room with username.
 func (r *rest) dm(ctx context.Context, username string) (string, error) {
 	var out struct {

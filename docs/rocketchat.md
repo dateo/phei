@@ -4,7 +4,7 @@ title: "Rocket.Chat"
 description: "The Rocket.Chat plugin: direct messages from a bot user, answers by reply, why there are no buttons, and how to set it up."
 tags: [channel, rocketchat, plugin]
 status: stable
-timestamp: "2026-11-27T14:42:15Z"
+timestamp: "2026-12-11T18:00:00Z"
 generated: {by: "human:czeumer", at: "2026-11-27T14:42:15Z"}
 sources:
   - drivers/rocketchat/driver.go
@@ -63,7 +63,7 @@ version and in every client. A small Rocket.Chat App could add buttons later.
    users:
      - id: alice
        addresses:
-         rocketchat: alice                  # her Rocket.Chat username
+         rocketchat: id:<her user id>       # or her username: alice
        routes:
          - driver: rocketchat
    ```
@@ -75,7 +75,15 @@ version and in every client. A small Rocket.Chat App could add buttons later.
    ```
 
 phei then logs `plugin loaded plugin=rocketchat`. A reply only counts when it comes from the
-username configured as the user's `rocketchat` address.
+person configured as the user's `rocketchat` address.
+
+**Use the user id.** A `rocketchat` address is a username, or `id:` and a Rocket.Chat user
+id. People can change their username (when the server allows it), and someone else can then
+take the old one and answer as that user. A user id never changes: find it in
+*Administration → Users*, or with `GET /api/v1/users.info?username=alice`. phei looks up the
+current username to open the DM. After phei restarts, a reply from someone with an `id:`
+address counts once phei has sent them something again; until then, they answer through
+the question's "Answer in phei" link.
 
 Rocket.Chat is usually self-hosted, so the channel counts as **secure**: questions an agent
 marks sensitive are sent there in full.

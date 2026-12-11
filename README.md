@@ -153,6 +153,12 @@ users:
 Register `<public_url>/auth/callback` as the redirect URI. phei uses the
 authorization code flow with PKCE, and checks state and nonce.
 
+With `claim: email`, an ID token with `email_verified: false` never logs in.
+One without the claim does by default, since Entra ID never sends it. If your
+provider sends it (Google, Keycloak), set `require_verified_email: true` under
+`oidc`: then only `email_verified: true` logs in, and an address nobody
+verified cannot pass for a user's.
+
 ### Your tokens and your agents' tokens
 
 `admin_sha256` lists the tokens that act as **you**: the one you log in to the
@@ -182,7 +188,9 @@ read content you do not fully trust.
 
 A Claude Code hook session belongs to the token that opened it: another token
 of the same user cannot send its hook events, end it or act as it over MCP.
-Give each agent its own token for this to keep them apart.
+An MCP session belongs to its token the same way: a request with another
+token, even one of the same user, gets `403`, and only that token revives it
+after a restart. Give each agent its own token for this to keep them apart.
 
 Agents put text into the inbox, so every response of phei carries a
 Content-Security-Policy that runs only the inbox's own scripts, together with
@@ -358,7 +366,10 @@ phei tui          # in another terminal; reads the token from .env
 user; a new name adds a user). It also writes `PHEI_TOKEN` and `PHEI_URL` to
 the `.env` next to the config (`--no-env` skips that). When the directory is
 in a git repository, it adds `.env`, the config (it holds the `secret`) and the
-state file to the `.gitignore` there.
+state file to the `.gitignore` there. To keep the `secret` out of the file,
+put it in an environment variable and name that with `secret_env` instead
+(`secret_env: PHEI_SECRET`); phei refuses to start when both are set or the
+variable is empty.
 `phei.example.yaml` shows every option.
 
 phei listens on every interface (`listen: ":7777"`), so agents in containers and
@@ -534,8 +545,9 @@ noticing much:
   phei initializes that session again under the same id and then serves the
   request. Runs and questions survive restarts anyway, so the agent carries on
   where it was. A session the client ended (`DELETE`) stays ended. A session
-  can be revived only by its own user's token, and records are forgotten
-  after 30 days.
+  can be revived only by the token that started it, and records are
+  forgotten after 30 days. Sessions recorded before phei bound them to their
+  token are not revived: their clients start over once.
 - **`phei tui`** starts even while phei is down, shows *reconnecting*, and
   reconnects on its own, retrying after one second at first and then less
   often, up to every 30 seconds. Once connected again, it catches up on what

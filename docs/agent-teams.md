@@ -102,7 +102,8 @@ argument, and reports the agent's answer (`result` of Claude Code's JSON output)
 as the task's result. The agent's hooks see `$PHEI_TASK` and `$PHEI_WORKER`:
 its turn shows as the task's run, its activity as the worker's, and a usage
 limit hands the task back to the team. A worker's turns never wait for you, even
-in question mode `phei`.
+in question mode `phei`. Its session id is `w-<name>@<user>`, the same after a
+restart, so a restarted worker is the same team member.
 
 `examples/worker/` builds such a worker image: Claude Code with phei's hooks and
 MCP tools, as the unprivileged `node` user, waiting for tasks:

@@ -7,6 +7,11 @@
 * **Update**: README: limits on a question's size (prompt 32 KiB, schema 64 KiB, surface 256 KiB, 50 options of 1 KiB) and on undelivered messages (100 per session); every response carries a Content-Security-Policy, `X-Frame-Options`, `nosniff` and `no-referrer`.
 * **Update**: [Agent teams](agent-teams.md): who acts as the human, and that `from_human` messages come only from the human's own credentials.
 * **Update**: [Docker](docker.md): a second token under `admin_sha256` for yourself.
+* **Update**: README: an MCP session belongs to the token that started it; another token of the same user gets `403`, and only that token revives it after a restart. Sessions recorded before this change are not revived once.
+* **Update**: [Rocket.Chat](rocketchat.md): an address may be `id:<user id>`, which a username change cannot take over; recommended over the username.
+* **Update**: [Agent teams](agent-teams.md): a worker's session id is `w-<name>@<user>` (was `w-<user>-<name>`, which two users could share); workers join as new members once after the update.
+* **Update**: README, `phei.example.yaml`: `oidc.require_verified_email` takes only logins whose ID token says `email_verified: true`; recommended for Google and Keycloak.
+* **Update**: README, `phei.example.yaml`, [Docker](docker.md): `secret_env` reads the secret from an environment variable instead of the file.
 
 ## 2026-12-09
 
