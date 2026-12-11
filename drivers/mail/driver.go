@@ -68,8 +68,10 @@ type Config struct {
 	// the plugin are not taken.
 	Secret    string `json:"secret"`
 	SecretEnv string `json:"secret_env"`
-	// TrustedAuthServID, when set, takes replies only with an
-	// Authentication-Results header of this server saying dmarc=pass.
+	// TrustedAuthServID, when set, takes replies only when the topmost
+	// Authentication-Results header is of this server and says dmarc=pass
+	// for the From domain. Without it, a reply is taken on its From
+	// address and tag alone.
 	TrustedAuthServID string `json:"trusted_authserv_id"`
 }
 
@@ -163,6 +165,10 @@ func (d *Driver) Configure(_ context.Context, raw json.RawMessage) error {
 		if c.IMAP != nil {
 			logf("no secret set: replies to mails sent before a restart will not be taken")
 		}
+	}
+	if c.IMAP != nil && c.TrustedAuthServID == "" {
+		logf("trusted_authserv_id is not set: replies are taken on their From address, which is easy to forge; " +
+			"set it to your mail server's authserv-id to require dmarc=pass")
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -294,7 +300,7 @@ func (d *Driver) handle(ctx context.Context, in incoming) bool {
 	case in.auto:
 		logf("ignoring an automatic mail from %s about %s", in.from, qid)
 		return true
-	case d.cfg.TrustedAuthServID != "" && !authenticated(in.authResults, d.cfg.TrustedAuthServID):
+	case d.cfg.TrustedAuthServID != "" && !authenticated(in.authResults, d.cfg.TrustedAuthServID, in.from):
 		logf("ignoring a reply from %s about %s: %s does not vouch for the sender (dmarc=pass)", in.from, qid, d.cfg.TrustedAuthServID)
 		return true
 	}

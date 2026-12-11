@@ -16,8 +16,12 @@ func render(d driver.Delivery) string {
 	return renderRun(d)
 }
 
-// safe keeps text from agents from mentioning anyone (@all, @here, @bob).
-func safe(s string) string { return strings.ReplaceAll(s, "@", "@​") }
+// safe keeps text from agents from mentioning anyone (@all, @here, @bob)
+// or making a link with a text of its choosing ([text](url), <url|text>):
+// a zero-width space breaks each.
+func safe(s string) string { return unsafeText.Replace(s) }
+
+var unsafeText = strings.NewReplacer("@", "@\u200b", "](", "]\u200b(", "<", "<\u200b")
 
 func agent(s driver.Session) string {
 	if s.Agent == "" {

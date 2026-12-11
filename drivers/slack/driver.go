@@ -414,6 +414,16 @@ func (d *Driver) onSubmit(ctx context.Context, in interaction, ack ackFunc) {
 
 var questionMarker = regexp.MustCompile("`phei (q_[0-9a-f]+)`")
 
+// lastMarker is the question id of the last marker in s: phei puts its own
+// at the end, after any text from the agent.
+func lastMarker(s string) string {
+	all := questionMarker.FindAllStringSubmatch(s, -1)
+	if len(all) == 0 {
+		return ""
+	}
+	return all[len(all)-1][1]
+}
+
 // onMessage takes a person's message in the app's DM as an answer: in a
 // question's thread, or the only open question's.
 func (d *Driver) onMessage(ctx context.Context, eventID string, m slackMessage) {
@@ -463,8 +473,14 @@ func (d *Driver) questionFor(ctx context.Context, m slackMessage) (qid, thread s
 		if err != nil || parent.BotID == "" {
 			return "", ""
 		}
-		if sub := questionMarker.FindStringSubmatch(string(parent.Blocks) + parent.Text); sub != nil {
-			return sub[1], m.ThreadTS
+		// The marker is the last one in the blocks; agent text before it,
+		// or in the fallback text, may carry a fake one.
+		where := string(parent.Blocks)
+		if len(parent.Blocks) == 0 {
+			where = parent.Text
+		}
+		if sub := lastMarker(where); sub != "" {
+			return sub, m.ThreadTS
 		}
 		return "", ""
 	}

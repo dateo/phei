@@ -75,7 +75,10 @@ version and in every client. A small Rocket.Chat App could add buttons later.
    ```
 
 phei then logs `plugin loaded plugin=rocketchat`. A reply only counts when it comes from the
-username configured as the user's `rocketchat` address.
+username configured as the user's `rocketchat` address. Usernames can be changed and later
+taken by someone else: if your server lets users rename themselves, an account renamed to a
+configured address can answer for that user. Turn off `Accounts_AllowUsernameChange`, or update
+the addresses when someone leaves.
 
 Rocket.Chat is usually self-hosted, so the channel counts as **secure**: questions an agent
 marks sensitive are sent there in full.

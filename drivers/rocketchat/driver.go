@@ -222,6 +222,16 @@ func logf(format string, args ...any) { fmt.Fprintf(os.Stderr, "rocketchat: "+fo
 
 var questionMarker = regexp.MustCompile("`phei (q_[0-9a-f]+)`")
 
+// lastMarker is the question id of the last marker in s: phei puts its own
+// at the end, after any text from the agent.
+func lastMarker(s string) string {
+	all := questionMarker.FindAllStringSubmatch(s, -1)
+	if len(all) == 0 {
+		return ""
+	}
+	return all[len(all)-1][1]
+}
+
 // onMessage handles one message from any room the bot is in.
 func (d *Driver) onMessage(ctx context.Context, m rcMessage) {
 	if m.U.ID == d.cfg.UserID || m.T != "" || len(m.EditedAt) > 0 || strings.TrimSpace(m.Msg) == "" {
@@ -256,6 +266,8 @@ func (d *Driver) onMessage(ctx context.Context, m rcMessage) {
 	ch := d.answers
 	d.mu.Unlock()
 	select {
+	// The address is the username, which the server may let people change
+	// and reuse; see docs/rocketchat.md.
 	case ch <- driver.Answer{QuestionID: qid, Identity: m.U.Username, Text: m.Msg, Token: tok}:
 	case <-ctx.Done():
 	}
@@ -277,8 +289,8 @@ func (d *Driver) questionFor(ctx context.Context, m rcMessage) (qid, thread stri
 		if err != nil || parent.U.ID != d.cfg.UserID {
 			return "", ""
 		}
-		if sub := questionMarker.FindStringSubmatch(parent.Msg); sub != nil {
-			return sub[1], m.TMID
+		if sub := lastMarker(parent.Msg); sub != "" {
+			return sub, m.TMID
 		}
 		return "", ""
 	}
