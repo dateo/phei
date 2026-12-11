@@ -49,6 +49,9 @@ so these matter most:
 - anything that lets one user see or answer another user's runs and
   questions, take over another user's MCP session, or answer from an address
   not configured for them;
+- anything that lets an agent's token act as its user once `admin_sha256` is
+  set (read the inbox, answer questions, prompt other sessions), or act on a
+  hook session another token opened;
 - authentication: bearer tokens and their hashes, the OIDC login of the web
   inbox, signed answer links, the Bot Framework, Slack and WhatsApp request
   checks;
