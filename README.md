@@ -147,7 +147,9 @@ authorization code flow with PKCE, and checks state and nonce.
 
 ## Channels
 
-Each channel is a **driver**. The `inbox` and `log` drivers are built in.
+Each channel is a **driver**. The `inbox` and `log` drivers are built in; the
+`log` driver writes deliveries to phei's log, with `[sensitive]` in place of
+the text and answer link of a sensitive question.
 Everything else is a plugin: a `phei-driver-<name>` binary in `plugin_dir`, run
 as a [hashicorp/go-plugin](https://github.com/hashicorp/go-plugin) gRPC
 subprocess. phei starts only the plugins that have a section under `drivers:`
@@ -251,13 +253,29 @@ func main() { sdk.Serve(myDriver{}) }
 
 Build it as `phei-driver-my` into `plugin_dir`. Its section under `drivers.my`
 in the config reaches `Configure` as JSON; without one, phei does not start it. `examples/phei-driver-echo` is a
-complete, minimal example. The gRPC contract is
+complete, minimal example: it logs deliveries and takes answers on
+`/inbound/echo/answer` only with `Authorization: Bearer <secret>`, the secret
+being in the variable its `secret_env` names. Whoever has the secret can
+answer as any echo address, so it is a demo, not a channel for production, and
+`phei.example.yaml` no longer enables it. The gRPC contract is
 `proto/phei/driver/v1/driver.proto`, so drivers can be written in other
 languages too.
 
 A driver that takes callbacks **must verify them** (Teams' bearer JWT, Slack's
 signing secret, …). phei trusts the identity a driver reports, and then only if
-it matches a configured address.
+it matches a configured address. An answer may name only the plugin's own
+channels (the names in its `Describe`, or the plugin's name) as its `Channel`
+and `IdentityKey`, or leave them empty: phei drops any other with a warning, so
+a plugin cannot answer for people on another driver's channel.
+
+**Environment.** A plugin does not inherit phei's environment. It gets only
+`PATH`, `HOME`, `TMPDIR`, `TZ`, `LANG`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, the
+proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and their lower-case
+forms), and the variables its config section names in keys ending in `_env`,
+at any depth (`bot_token_env`, `smtp.password_env`, …). A driver that reads a
+secret or setting from the environment must therefore take the variable's name
+from its config, as `secret_env: PHEI_MY_SECRET`; a fixed name it reads with
+`os.Getenv` is empty.
 
 A driver can also pass on messages from people **to their agents** (see
 [Talking back to agents](#talking-back-to-agents)): an `Answer` with `Command`

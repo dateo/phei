@@ -4,7 +4,7 @@ title: "Slack"
 description: "The Slack plugin: direct messages from the phei app with buttons, menus and forms for answers, and how to set up the app."
 tags: [channel, slack, plugin]
 status: stable
-timestamp: "2026-11-27T14:48:55Z"
+timestamp: "2026-12-11T17:00:00Z"
 generated: {by: "human:czeumer", at: "2026-11-27T14:48:55Z"}
 sources:
   - drivers/slack/driver.go
@@ -35,7 +35,9 @@ What people see:
   "✅ Answered by alice via teams: Production", whichever channel the answer came from.
 - A form that phei refuses shows the reason inside the form.
 - A click that came too late shows the clicker, and only them, who answered first.
-- A reply phei takes gets a ✅; one it can't read gets the reason in the thread.
+- A reply phei takes gets a ✅; one it can't read gets the reason in the thread. A reply in a
+  thread counts for the question phei's own marker at the end of the message names, whatever an
+  agent wrote above it.
 
 Events arrive over **Socket Mode**, a WebSocket the plugin opens to Slack. Slack doesn't need
 to reach phei, so phei needs no public URL for Slack.

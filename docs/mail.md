@@ -4,7 +4,7 @@ title: "Mail"
 description: "The mail plugin: questions and runs by e-mail over SMTP, answers by reply through IMAP, how replies are matched and how to set it up."
 tags: [channel, mail, smtp, imap, plugin]
 status: stable
-timestamp: "2026-11-27T19:18:37Z"
+timestamp: "2026-12-11T17:00:00Z"
 generated: {by: "human:czeumer", at: "2026-11-27T19:18:37Z"}
 sources:
   - drivers/mail/driver.go

@@ -1,5 +1,13 @@
 # Documentation update log
 
+## 2026-12-11
+
+* **Update**: README: plugins get only the base variables (`PATH`, `HOME`, certificates, proxies, …) and those their config names in `*_env` keys, not phei's whole environment; drivers must take environment names from their config. Answers may name only the plugin's own channels as `Channel` and `IdentityKey`. The echo example needs `secret_env` and is no longer in `phei.example.yaml`. The `log` driver writes `[sensitive]` for sensitive questions.
+* **Update**: [Mail](mail.md): only the topmost `Authentication-Results` header counts, with `dmarc=pass` for the `From` domain; a warning without `trusted_authserv_id`.
+* **Update**: [Web Push](webpush.md): only public addresses and no redirects; `HTTPS_PROXY`/`NO_PROXY` are honoured; a browser moves to another user only with its keys; refusals carry no body.
+* **Update**: [Teams and Outlook](microsoft.md): only `msteams` and `outlook` activities of the configured tenant; links in agent text are broken.
+* **Update**: [Matrix](matrix.md): unencrypted events in encrypted rooms are ignored. [Matrix](matrix.md), [Slack](slack.md), [Rocket.Chat](rocketchat.md): a reply counts for phei's own (last) marker. [Rocket.Chat](rocketchat.md): agent links are broken; renamed usernames.
+
 ## 2026-12-09
 
 * **Update**: [Agent teams](agent-teams.md): `PATCH /api/teams/{team}` with agents makes a team agents formed a standing team, keeping its leader; before, only standing teams could be changed, so a team a lead session formed could not get agents.

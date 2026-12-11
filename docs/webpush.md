@@ -4,7 +4,7 @@ title: "Web Push"
 description: "The built-in Web Push channel: encrypted browser push notifications for questions and runs, how to turn it on, answer, keep the keys and configure it."
 tags: [channel, webpush, notifications, vapid]
 status: stable
-timestamp: "2026-11-30T09:11:32Z"
+timestamp: "2026-12-11T17:00:00Z"
 generated: {by: "human:czeumer", at: "2026-11-30T09:11:32Z"}
 sources:
   - drivers/webpush/driver.go
@@ -81,6 +81,9 @@ again.
 
 Subscriptions live in the state file. Without one they are lost on restart. A browser that
 unsubscribed, or whose subscription expired, is forgotten the first time its push service says so.
+A browser moves to another user only when it subscribes again with the same keys; the endpoint
+alone does not move it. When a push service refuses a push, phei reports only its status; what
+the service said goes to the debug log.
 
 ## Configuration
 

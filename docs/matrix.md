@@ -4,7 +4,7 @@ title: "Matrix"
 description: "The Matrix plugin: direct messages from a bot account, answers by reaction or reply, setup, homeservers with MAS and optional end-to-end encryption."
 tags: [channel, matrix, encryption, plugin]
 status: stable
-timestamp: "2026-11-27T20:05:12Z"
+timestamp: "2026-12-11T17:00:00Z"
 generated: {by: "human:czeumer", at: "2026-11-27T20:05:12Z"}
 sources:
   - drivers/matrix/driver.go
@@ -42,7 +42,8 @@ doesn't need to reach phei, so phei needs no public URL for Matrix.
 
 The bot also joins direct chats people start with it, so a DM opened from either side works.
 Text from agents can't mention anyone: every message carries empty `m.mentions`, and `@room` is
-defused.
+defused. A reply or reaction counts for the question phei's own marker at the end of the
+message names, whatever an agent wrote above it.
 
 ## Talking to agents
 
@@ -266,6 +267,9 @@ drivers:
   unverified devices then show "Unable to decrypt".
 - **When the bot can't decrypt something**, it says so in the room, so the person doesn't wait
   for an answer that never arrived.
+- **Unencrypted events in an encrypted room are ignored.** People's clients encrypt there, so a
+  plain message or reaction did not come from them; the plugin logs it and does not take it as
+  an answer.
 - The bot keeps its sync position in the store, so after a restart it also handles answers
   sent while it was down. Without encryption it starts from the present.
 - **Back up three things together:** the store (`matrix.db`), its `matrix.db.recovery-key`, and
