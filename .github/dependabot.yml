@@ -1,0 +1,9 @@
+# Keeps the GitHub Actions in .github/workflows current. They are pinned to commit
+# SHAs (with the tag as a comment), so a moved tag cannot change what CI runs;
+# Dependabot opens a pull request when a new release is out.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
