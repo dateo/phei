@@ -47,13 +47,19 @@ answer, and calls `await_answer` later. Every question has a timeout
 (`timeout_seconds`, by default `defaults.ask_timeout`). When it runs out, phei
 either answers with the agent's `default` or reports `expired`.
 
+A question is kept and sent to every channel until it settles, so phei limits
+its size: the prompt up to 32 KiB, a form's schema up to 64 KiB, an A2UI
+surface up to 256 KiB, and at most 50 options of up to 1 KiB each. A larger
+question is refused.
+
 An answer can carry a comment: the person answering adds a few words of their
 own (`POST /api/questions/{id}/answer` with `{"value": ..., "comment": "..."}`,
 up to 2000 characters), and `ask_user`/`await_answer` return it as `comment`
 next to the `answer`. "No: DNS alone won't do, the firewall must change too"
 fits a yes/no question that way.
 
-A client can also ask on an agent's behalf, with the user's token:
+A client can also ask on an agent's behalf, with the user's token (an admin
+token once the user has [`admin_sha256`](#your-tokens-and-your-agents-tokens)):
 `POST /api/sessions/{session}/questions` takes `prompt`, `kind`, `options`,
 `schema`, `timeout_seconds`, `urgency` and a `source` naming who asks (marathon
 asks about a finished turn's open points with `"source": "turn"`). It follows
@@ -88,6 +94,8 @@ flowchart LR
   questions. Only that user can answer, and only from an address configured for
   them on the channel (an answer from an unknown Slack user is refused). A
   reconnected agent of the same user can still await an earlier question.
+  Within a user, `admin_sha256` keeps the user's agents from acting as the
+  user ([below](#your-tokens-and-your-agents-tokens)).
 - **The session is the context.** Every message says which agent and session it
   comes from, so a user with three agents running knows who is asking.
 - **The first answer wins.** A question can go out on several channels, and
@@ -144,6 +152,42 @@ users:
 
 Register `<public_url>/auth/callback` as the redirect URI. phei uses the
 authorization code flow with PKCE, and checks state and nonce.
+
+### Your tokens and your agents' tokens
+
+`admin_sha256` lists the tokens that act as **you**: the one you log in to the
+web inbox with, the one `phei tui` and `phei settings` use, a UI acting for
+you. The tokens in `token_sha256`, and those made on the *Tokens* page, are
+then your agents' tokens. Only a human credential, that is an admin token, an
+inbox login with one, or an OIDC login, may:
+
+| Endpoint | Does |
+|---|---|
+| `GET /api/inbox`, `GET /api/events` | read the inbox and its live updates |
+| `GET /api/questions/{id}`, `POST /api/questions/{id}/answer` | read and answer questions, permission prompts included |
+| `POST /api/messages` | send `stop`, `status` and `prompt` to agents |
+| `GET /api/tokens`, `POST /api/tokens`, `DELETE /api/tokens/{id}` | list, make and revoke tokens |
+| `PUT /api/settings` | change settings such as the question mode |
+| `POST /api/sessions/{session}/questions`, `DELETE /api/questions/{id}` | ask for a session, withdraw a question |
+| team changes ([docs/agent-teams.md](docs/agent-teams.md#who-may-change-teams)) | make, change and delete teams, choose leaders |
+
+An agent's token gets `403` there, so an agent that a prompt injection took
+over cannot answer its peers' questions or prompt them in your name.
+`/api/login` takes only an admin token from a user who has them.
+
+Without `admin_sha256`, phei cannot tell your tokens apart: every token of the
+user counts as the user, and any of their agents can act as them. `phei serve`
+warns about every user without it. Set it whenever your agents run code or
+read content you do not fully trust.
+
+A Claude Code hook session belongs to the token that opened it: another token
+of the same user cannot send its hook events, end it or act as it over MCP.
+Give each agent its own token for this to keep them apart.
+
+Agents put text into the inbox, so every response of phei carries a
+Content-Security-Policy that runs only the inbox's own scripts, together with
+`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and
+`Referrer-Policy: no-referrer`. A proxy in front of phei should pass them on.
 
 ## Channels
 
@@ -325,8 +369,10 @@ warns about it: beyond a trusted network, put a TLS proxy in front and set
 `public_url` to it.
 
 Open `http://127.0.0.1:7777` and log in with the token, or run
-`PHEI_TOKEN=<token> ./phei tui`. Then point an agent at it, for example Claude
-Code:
+`PHEI_TOKEN=<token> ./phei tui`. Once you set
+[`admin_sha256`](#your-tokens-and-your-agents-tokens), both take one of those
+admin tokens, and your agents get tokens of their own. Then point an agent at
+it, for example Claude Code:
 
 ```sh
 claude mcp add --transport http phei http://127.0.0.1:7777/mcp \
@@ -408,7 +454,10 @@ shows whether a message was delivered or is still waiting for the agent to
 check in. A message for a run also reaches the agent if it comes back in a new
 session (after a phei restart, say) and reports on that run. The API is
 `POST /api/messages` with `kind` (`stop`, `prompt`, `status`), `text`, and a
-`run_id` or a `session_id`.
+`run_id` or a `session_id`. It takes a human credential, not an agent's token
+([above](#your-tokens-and-your-agents-tokens)), so with `admin_sha256` set a
+`from_human` message is always yours. A session holds at most 100 messages
+that its agent has not picked up yet.
 
 With the [Claude Code plugin](docs/claude-code.md), Claude doesn't have to call
 phei to hear from you: hooks hand it your messages before every tool call, turn

@@ -4,7 +4,7 @@ title: "Agent teams"
 description: "How one user's agents form a team through phei, see each other's work and pressure, hand tasks to peers and workers, and follow a leader."
 tags: [teams, agents, tasks, leader]
 status: stable
-timestamp: "2026-11-30T09:26:40Z"
+timestamp: "2026-12-11T16:00:00Z"
 generated: {by: "human:czeumer", at: "2026-11-30T09:26:40Z"}
 sources:
   - internal/teams/teams.go

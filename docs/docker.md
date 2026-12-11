@@ -4,7 +4,7 @@ title: "Docker"
 description: "How to run the phei image with every channel plugin: the config and state paths, a Compose file, own or signed plugins, Signal and building the image."
 tags: [docker, image, deployment]
 status: stable
-timestamp: "2026-12-03T10:00:00Z"
+timestamp: "2026-12-11T16:00:00Z"
 generated: {by: "human:czeumer", at: "2026-11-28T13:17:50Z"}
 sources:
   - Dockerfile
@@ -67,6 +67,9 @@ docker run --rm ghcr.io/dateo/phei token --print
 ```
 
 Keep the token for your agents and the web inbox; phei stores only the hash.
+To keep your agents from acting as you, make a second token for yourself and
+put its hash under `admin_sha256`: the web inbox then takes only that one, and
+the first stays your agents' ([README](../README.md#your-tokens-and-your-agents-tokens)).
 phei reads the config at start, so restart the container after changing it.
 
 Secrets that the config names with `*_env` (`access_token_env`,
