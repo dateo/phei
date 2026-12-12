@@ -98,6 +98,18 @@ of kind `result`.
   transcript. Lists hold up to 20 lines of up to 500 characters. Free-text
   instructions and results still work.
 
+- **Token budgets.** `team_task delegate` and `team_spawn` take a `budget`
+  in tokens. Whoever runs the sessions (marathon's broker) reports what the
+  task's sessions used with `POST /api/teams/tasks/{id}/usage` `{"used"}`.
+  At 80 % the delegating session gets a note; at 100 % the task is stopped:
+  the answer says `"stop": true` (marathon interrupts the task's sessions),
+  the delegator is told, and the human is asked whether to raise the budget
+  by half, cancel the task, or leave it to the leader. The leader raises it
+  with `team_task budget` (`task_id`, `budget`), the human with
+  `POST /api/teams/tasks/{id}/budget`; the worker is told to go on. A stopped
+  task stays stopped until then. The task carries `budget`, `budgetUsed` and
+  `budgetState` (`warned`, `stopped`).
+
 Tasks finished more than a week ago are dropped when phei starts.
 
 ### Workers in containers

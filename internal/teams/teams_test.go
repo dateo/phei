@@ -174,10 +174,10 @@ func TestTasks(t *testing.T) {
 	m.Join("alice", "w2", "", "lead", true)
 	ctx := context.Background()
 
-	if _, err := m.Delegate("alice", "lead", "", "", "x", nil); !errors.Is(err, ErrInvalid) {
+	if _, err := m.Delegate("alice", "lead", "", "", "x", TaskOpts{}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a task without a title: %v", err)
 	}
-	task, err := m.Delegate("alice", "lead", "", "Write the migration", "Add a users.email index on branch db.", nil)
+	task, err := m.Delegate("alice", "lead", "", "Write the migration", "Add a users.email index on branch db.", TaskOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestTasks(t *testing.T) {
 	}
 
 	// A task for a named member reaches it as a message; it takes it.
-	task, _ = m.Delegate("alice", "lead", "sub", "Review the migration", "Read branch db.", nil)
+	task, _ = m.Delegate("alice", "lead", "sub", "Review the migration", "Read branch db.", TaskOpts{})
 	if msg := messages(b, "sub"); len(msg) != 1 || msg[0].Kind != broker.MsgTask || msg[0].TaskID != task.ID {
 		t.Fatalf("member got %+v", msg)
 	}
@@ -348,7 +348,7 @@ func TestRestart(t *testing.T) {
 	b, m := setup(t, st)
 	open(t, b, "alice", "lead", "sub")
 	team, _ := m.Join("alice", "sub", "", "lead", false)
-	task, _ := m.Delegate("alice", "lead", "", "Keep me", "open", nil)
+	task, _ := m.Delegate("alice", "lead", "", "Keep me", "open", TaskOpts{})
 	old := Task{ID: "k_old", TeamID: team.ID, Status: TaskDone, Updated: time.Now().Add(-8 * 24 * time.Hour)}
 	st.tasks[old.ID] = old
 

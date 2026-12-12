@@ -76,6 +76,7 @@ type SpawnOpts struct {
 	Tier          string
 	EscalatedFrom string
 	Spec          *TaskSpec // the structured task (handoff.go)
+	Budget        int64     // tokens; 0 none (budget.go)
 }
 
 // SpawnRequest asks the spawner to start a session of Agent for team Team
@@ -129,8 +130,10 @@ func HTTPSpawner(url, token string, client *http.Client) SpawnFunc {
 func spawnSession(team string) string { return "phei-spawn-" + team }
 
 // HumanOnly tells a question only the human may answer, never an agent's
-// token: a spawn approval.
-func HumanOnly(q broker.QuestionView) bool { return strings.HasPrefix(q.SessionID, "phei-spawn-") }
+// token: a spawn approval, or what to do with a task over its budget.
+func HumanOnly(q broker.QuestionView) bool {
+	return strings.HasPrefix(q.SessionID, "phei-spawn-") || strings.HasPrefix(q.SessionID, "phei-budget-")
+}
 
 // unfinishedSpawn tells a spawned task that holds one of its team's places.
 func unfinishedSpawn(t *Task) bool {
@@ -150,6 +153,9 @@ func (m *Manager) Spawn(principal, sid, agent, title, instructions string, opts 
 	instructions = instructionsWith(instructions, spec)
 	if title == "" || instructions == "" {
 		return Task{}, fmt.Errorf("%w: a task needs a title and instructions or a spec", ErrInvalid)
+	}
+	if err := checkBudget(opts.Budget); err != nil {
+		return Task{}, err
 	}
 	if opts.Tier == TierDefault {
 		opts.Tier = ""
@@ -183,7 +189,7 @@ func (m *Manager) Spawn(principal, sid, agent, title, instructions string, opts 
 	now := time.Now()
 	task := &Task{ID: newID("k"), TeamID: t.ID, Principal: principal, From: sid, FromAgent: s.Agent,
 		Title: title, Instructions: instructions, Status: TaskSpawning, SpawnAgent: agent, Root: root,
-		Tier: opts.Tier, EscalatedFrom: opts.EscalatedFrom, Spec: spec, Created: now, Updated: now}
+		Tier: opts.Tier, EscalatedFrom: opts.EscalatedFrom, Spec: spec, Budget: opts.Budget, Created: now, Updated: now}
 	if policy.Mode == SpawnAsk {
 		task.Status = TaskApproval
 	}
@@ -294,10 +300,14 @@ func (m *Manager) spawnStarted(id string) {
 }
 
 func spawnPrompt(t Task, leader string) string {
+	budget := ""
+	if t.Budget > 0 {
+		budget = fmt.Sprintf(" Your budget is %s tokens: at 100 %% your session is stopped.", tokens(t.Budget))
+	}
 	return fmt.Sprintf("%s\n\n%s\n\n(Task %s from %s, your team's leader. You work in a git worktree of your own; commit there, "+
 		"the leader merges. When done, report with team_task: action done or failed, task %s, and a report: summary, branch, "+
-		"commit, changed, verified (the check you ran) with its output as evidence, and open_questions.)",
-		t.Title, t.Instructions, t.ID, leader, t.ID)
+		"commit, changed, verified (the check you ran) with its output as evidence, and open_questions.%s)",
+		t.Title, t.Instructions, t.ID, leader, t.ID, budget)
 }
 
 // failSpawn fails a spawned task that is not yet done and tells the team's

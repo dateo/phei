@@ -17,12 +17,12 @@ func TestStructuredHandoff(t *testing.T) {
 	open(t, b, "alice", "lead", "w1")
 	m.Join("alice", "w1", "", "lead", true)
 
-	if _, err := m.Delegate("alice", "lead", "", "Index", "", &TaskSpec{Goal: "Add an index"}); !errors.Is(err, ErrInvalid) {
+	if _, err := m.Delegate("alice", "lead", "", "Index", "", TaskOpts{Spec: &TaskSpec{Goal: "Add an index"}}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a spec without done_when: %v", err)
 	}
 	spec := &TaskSpec{Goal: "  Add a users.email index  ", Scope: []string{"shop/db", " "}, Constraints: []string{"no downtime"},
 		DoneWhen: "go test ./db/... passes"}
-	task, err := m.Delegate("alice", "lead", "", "Index", "", spec)
+	task, err := m.Delegate("alice", "lead", "", "Index", "", TaskOpts{Spec: spec})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -51,7 +51,9 @@ func (s *Server) addTeamTools(srv *mcp.Server) {
 			"so you never need the worker's transcript. action take: take a task offered to you (task_id) or the oldest open one. " +
 			"action done / failed: report a task you took with report (summary, branch, commit, changed, verified: the done_when " +
 			"check you ran, evidence: its output, open_questions). " +
-			"action cancel: as leader, cancel a task you started with team_spawn (task_id), freeing its place.",
+			"action cancel: as leader, cancel a task you started with team_spawn (task_id), freeing its place. " +
+			"Give a task a token budget (delegate, team_spawn: budget) when it could run away: at 80 % you are warned, at 100 % " +
+			"its session is stopped and the human asked; action budget (task_id, budget) raises it and lets the task go on.",
 	}, s.teamTask)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "team_spawn",
@@ -188,7 +190,7 @@ func (s *Server) teamMessage(ctx context.Context, req *mcp.CallToolRequest, in T
 }
 
 type TeamTaskIn struct {
-	Action       string    `json:"action" jsonschema:"delegate, take, done or failed"`
+	Action       string    `json:"action" jsonschema:"delegate, take, done, failed or budget"`
 	Title        string    `json:"title,omitempty" jsonschema:"delegate: one line"`
 	Instructions string    `json:"instructions,omitempty" jsonschema:"delegate: everything the other agent needs: the goal, where (repository, branch), what is done, what to watch"`
 	To           string    `json:"to,omitempty" jsonschema:"delegate: a member's session id; empty for whoever is free"`
@@ -196,6 +198,7 @@ type TeamTaskIn struct {
 	Result       string    `json:"result,omitempty" jsonschema:"done/failed: free text; prefer report"`
 	Spec         *SpecIn   `json:"spec,omitempty" jsonschema:"delegate: the task as structured fields; preferred over free-text instructions"`
 	Report       *ReportIn `json:"report,omitempty" jsonschema:"done/failed: your result as structured fields; preferred over free-text result"`
+	Budget       int64     `json:"budget,omitempty" jsonschema:"delegate: the task's token budget (0 or empty: none); budget: its new budget"`
 }
 
 // SpecIn is a structured task for team_task delegate and team_spawn.
@@ -249,7 +252,7 @@ func (s *Server) teamTask(ctx context.Context, req *mcp.CallToolRequest, in Team
 	note := ""
 	switch in.Action {
 	case "delegate":
-		t, err = s.teams.Delegate(p, sid, in.To, in.Title, in.Instructions, in.Spec.spec())
+		t, err = s.teams.Delegate(p, sid, in.To, in.Title, in.Instructions, teams.TaskOpts{Spec: in.Spec.spec(), Budget: in.Budget})
 		note = "Delegated. Its result comes to you as a from_agents message of kind result."
 	case "take":
 		t, err = s.teams.Take(sid, in.TaskID)
@@ -257,8 +260,11 @@ func (s *Server) teamTask(ctx context.Context, req *mcp.CallToolRequest, in Team
 	case "done", "failed":
 		t, err = s.teams.Complete(sid, in.TaskID, in.Action == "done", in.Result, in.Report.report())
 		note = "Reported to whoever delegated it."
+	case "budget":
+		t, err = s.teams.SetBudget(p, sid, in.TaskID, in.Budget)
+		note = "Budget set. A task stopped at its budget goes on; its worker is told."
 	default:
-		err = fmt.Errorf("%w: action is delegate, take, done or failed", broker.ErrInvalid)
+		err = fmt.Errorf("%w: action is delegate, take, done, failed or budget", broker.ErrInvalid)
 	}
 	if err != nil {
 		return nil, TaskOut{}, err
@@ -273,6 +279,7 @@ type TeamSpawnIn struct {
 	Tier          string  `json:"tier,omitempty" jsonschema:"small, default or large: the cheapest models that do the task reliably. small: mechanical work (renames, lint and format fixes, docs, sweeps, simple tests). default: ordinary features and fixes. large: architecture, reviews, cross-repository or risky changes. Empty is default."`
 	EscalatedFrom string  `json:"escalated_from,omitempty" jsonschema:"the id of a failed task of your team this one tries again, usually one tier up"`
 	Spec          *SpecIn `json:"spec,omitempty" jsonschema:"the task as structured fields; preferred over free-text instructions"`
+	Budget        int64   `json:"budget,omitempty" jsonschema:"the task's token budget (0 or empty: none): at 80 % you are warned, at 100 % the session is stopped and the human asked"`
 }
 
 func (s *Server) teamSpawn(ctx context.Context, req *mcp.CallToolRequest, in TeamSpawnIn) (*mcp.CallToolResult, TaskOut, error) {
@@ -281,7 +288,7 @@ func (s *Server) teamSpawn(ctx context.Context, req *mcp.CallToolRequest, in Tea
 		return nil, TaskOut{}, err
 	}
 	t, err := s.teams.Spawn(s.principalOf(req), sid, in.Agent, in.Title, in.Instructions,
-		teams.SpawnOpts{Tier: in.Tier, EscalatedFrom: in.EscalatedFrom, Spec: in.Spec.spec()})
+		teams.SpawnOpts{Tier: in.Tier, EscalatedFrom: in.EscalatedFrom, Spec: in.Spec.spec(), Budget: in.Budget})
 	if err != nil {
 		return nil, TaskOut{}, err
 	}

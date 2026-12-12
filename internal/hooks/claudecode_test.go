@@ -449,7 +449,7 @@ func TestHooksInATeam(t *testing.T) {
 		t.Fatalf("info: %+v", in)
 	}
 
-	task, _ := tm.Delegate("alice", "lead", "cc-s1", "Review", "branch db", nil)
+	task, _ := tm.Delegate("alice", "lead", "cc-s1", "Review", "branch db", teams.TaskOpts{})
 	if _, err := tm.Take("cc-s1", task.ID); err != nil {
 		t.Fatal(err)
 	}

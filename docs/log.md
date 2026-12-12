@@ -2,6 +2,7 @@
 
 ## 2026-12-12
 
+* **New**: [Agent teams](agent-teams.md): token budgets for tasks. `team_task delegate` and `team_spawn` take a `budget`; `POST /api/teams/tasks/{id}/usage` records what a task used, warns its delegator at 80 % and stops it at 100 %, asking the human to raise the budget, cancel the task or leave it to the leader. `team_task budget` and `POST /api/teams/tasks/{id}/budget` raise it.
 * **New**: [Agent teams](agent-teams.md): structured handoffs. `team_task delegate` and `team_spawn` take a `spec` (goal, scope, constraints, done_when, inputs), `team_task done` and `failed` a `report` (summary, branch, commit, changed, verified, evidence, open_questions); a task with a spec is done only with the check that was run. `POST /api/teams/tasks/{id}/complete` takes `report` too.
 * **New**: [Agent teams](agent-teams.md): `team_spawn` takes a model `tier` (`small`, `default`, `large`) and `escalated_from`, the failed task a new one tries again one tier up. phei passes the tier to the spawner, keeps both on the task and names the tier in the approval question.
 

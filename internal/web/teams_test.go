@@ -126,6 +126,39 @@ func TestTeamOverMCP(t *testing.T) {
 		t.Fatalf("result: %v", res)
 	}
 
+	// A task with a token budget: marathon reports its usage; at 80 % the
+	// leader is warned, at 100 % the answer says to stop its session.
+	big := call(t, lead, "team_task", map[string]any{"action": "delegate", "title": "Port the API", "instructions": "all of it", "budget": 1000})["task"].(map[string]any)
+	if big["budget"] != float64(1000) {
+		t.Fatalf("budget: %v", big)
+	}
+	if code, next := api(t, http.MethodPost, srv.URL+"/api/teams/workers/"+worker+"/next?wait=1s", "tok-alice", nil); code != http.StatusOK || next["id"] != big["id"] {
+		t.Fatalf("next: %d %v", code, next)
+	}
+	usage := func(used int) map[string]any {
+		code, out := api(t, http.MethodPost, srv.URL+"/api/teams/tasks/"+big["id"].(string)+"/usage", "tok-alice", map[string]any{"used": used})
+		if code != http.StatusOK {
+			t.Fatalf("usage: %d %v", code, out)
+		}
+		return out
+	}
+	if out := usage(900); out["stop"] != false {
+		t.Fatalf("at 90 %%: %v", out)
+	}
+	warn := call(t, lead, "check_messages", nil)["from_agents"].([]any)
+	if len(warn) != 1 || !strings.Contains(warn[0].(map[string]any)["text"].(string), "used 90 % of its budget") {
+		t.Fatalf("warning: %v", warn)
+	}
+	if out := usage(1000); out["stop"] != true {
+		t.Fatalf("at 100 %%: %v", out)
+	}
+	if code, out := api(t, http.MethodPost, srv.URL+"/api/teams/tasks/"+big["id"].(string)+"/budget", "tok-alice", map[string]any{"budget": 2000}); code != http.StatusOK || out["budgetState"] != nil {
+		t.Fatalf("raise: %d %v", code, out)
+	}
+	if out := usage(1000); out["stop"] != false {
+		t.Fatalf("after the raise: %v", out)
+	}
+
 	// The human sees the team.
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/teams", nil)
 	req.Header.Set("Authorization", "Bearer tok-alice")

@@ -145,10 +145,15 @@ type Task struct {
 	// Spec and Report are the structured handoff (handoff.go): what the task
 	// asks for and what its worker reported. Instructions and Result also
 	// hold their text.
-	Spec    *TaskSpec   `json:"spec,omitempty"`
-	Report  *TaskReport `json:"report,omitempty"`
-	Created time.Time   `json:"created"`
-	Updated time.Time   `json:"updated"`
+	Spec   *TaskSpec   `json:"spec,omitempty"`
+	Report *TaskReport `json:"report,omitempty"`
+	// Budget is the task's token budget (0: none), BudgetUsed what its
+	// sessions used as last reported, BudgetState "", warned or stopped (budget.go).
+	Budget      int64     `json:"budget,omitempty"`
+	BudgetUsed  int64     `json:"budgetUsed,omitempty"`
+	BudgetState string    `json:"budgetState,omitempty"`
+	Created     time.Time `json:"created"`
+	Updated     time.Time `json:"updated"`
 }
 
 // Info is what phei knows about an agent session beyond the broker: where
@@ -800,10 +805,20 @@ func (m *Manager) Message(sid, to, kind, text string) (broker.Message, error) {
 }
 
 // Delegate hands a task to a team member (to) or to whoever is free.
-func (m *Manager) Delegate(principal, sid, to, title, instructions string, spec *TaskSpec) (Task, error) {
+// TaskOpts are a delegated task's optional parts: a structured spec
+// (handoff.go) and a token budget (budget.go).
+type TaskOpts struct {
+	Spec   *TaskSpec
+	Budget int64
+}
+
+func (m *Manager) Delegate(principal, sid, to, title, instructions string, opts TaskOpts) (Task, error) {
 	title, instructions = strings.TrimSpace(title), strings.TrimSpace(instructions)
-	spec, err := spec.clean()
+	spec, err := opts.Spec.clean()
 	if err != nil {
+		return Task{}, err
+	}
+	if err := checkBudget(opts.Budget); err != nil {
 		return Task{}, err
 	}
 	instructions = instructionsWith(instructions, spec)
@@ -820,7 +835,7 @@ func (m *Manager) Delegate(principal, sid, to, title, instructions string, spec 
 	s, _ := m.session(principal, sid)
 	now := time.Now()
 	task := &Task{ID: newID("k"), TeamID: t.ID, Principal: principal, From: sid, FromAgent: s.Agent, To: to,
-		Title: title, Instructions: instructions, Spec: spec, Status: TaskOpen, Created: now, Updated: now}
+		Title: title, Instructions: instructions, Spec: spec, Budget: opts.Budget, Status: TaskOpen, Created: now, Updated: now}
 	m.mu.Lock()
 	m.tasks[task.ID] = task
 	m.saveTask(task)
@@ -836,6 +851,9 @@ func taskText(t Task, from string) string {
 	s := fmt.Sprintf("Task %s from %s: %s\n\n%s\n\nTake it with team_task (action take), and report with action done or failed and a report "+
 		"(summary, branch, commit, changed, verified: the check you ran, evidence, open_questions).",
 		t.ID, from, t.Title, t.Instructions)
+	if t.Budget > 0 {
+		s += fmt.Sprintf("\n\nBudget: %s tokens. At 80 %% your leader is warned, at 100 %% your session is stopped.", tokens(t.Budget))
+	}
 	if t.Note != "" {
 		s += "\n\nNote: " + t.Note
 	}
