@@ -142,6 +142,9 @@ type Task struct {
 	// again one tier up.
 	Tier          string `json:"tier,omitempty"`
 	EscalatedFrom string `json:"escalatedFrom,omitempty"`
+	// Compare groups the tasks of one A/B comparison (compare.go): the same
+	// task spawned once per tier.
+	Compare string `json:"compare,omitempty"`
 	// Spec and Report are the structured handoff (handoff.go): what the task
 	// asks for and what its worker reported. Instructions and Result also
 	// hold their text.
@@ -149,11 +152,19 @@ type Task struct {
 	Report *TaskReport `json:"report,omitempty"`
 	// Budget is the task's token budget (0: none), BudgetUsed what its
 	// sessions used as last reported, BudgetState "", warned or stopped (budget.go).
-	Budget      int64     `json:"budget,omitempty"`
-	BudgetUsed  int64     `json:"budgetUsed,omitempty"`
-	BudgetState string    `json:"budgetState,omitempty"`
-	Created     time.Time `json:"created"`
-	Updated     time.Time `json:"updated"`
+	Budget      int64  `json:"budget,omitempty"`
+	BudgetUsed  int64  `json:"budgetUsed,omitempty"`
+	BudgetState string `json:"budgetState,omitempty"`
+	// Compactions and Failing are what the task's sessions did as last
+	// reported; Breaker says why a circuit breaker stopped the task ("" it
+	// did not); CompactAllow and FailAllow raise the limits after a resume.
+	Compactions  int       `json:"compactions,omitempty"`
+	Failing      *Failing  `json:"failing,omitempty"`
+	Breaker      string    `json:"breaker,omitempty"`
+	CompactAllow int       `json:"compactAllow,omitempty"`
+	FailAllow    int       `json:"failAllow,omitempty"`
+	Created      time.Time `json:"created"`
+	Updated      time.Time `json:"updated"`
 }
 
 // Info is what phei knows about an agent session beyond the broker: where
@@ -207,6 +218,11 @@ type Manager struct {
 	// life (killed without a SessionEnd, never resumed) before its task
 	// fails and frees its place.
 	SpawnGone time.Duration
+	// CompactLimit and FailLimit are the circuit breakers (breaker.go): a
+	// task stops when its sessions' context was compacted CompactLimit times,
+	// or one command failed FailLimit times. 0 turns a breaker off.
+	CompactLimit int
+	FailLimit    int
 
 	mu        sync.Mutex
 	teams     map[string]*Team
@@ -227,6 +243,7 @@ func New(b *broker.Broker, store Store, log *slog.Logger) (*Manager, error) {
 		b: b, store: store, log: log,
 		LeaderWait: 5 * time.Minute, LeaderTTL: 15 * time.Minute, LimitBackoff: 15 * time.Minute,
 		SpawnWait: 24 * time.Hour, SpawnStartWait: 10 * time.Minute, SpawnGone: 24 * time.Hour,
+		CompactLimit: 3, FailLimit: 4,
 		spawnedFor: map[string]bool{},
 		teams:      map[string]*Team{}, bySession: map[string]string{}, tasks: map[string]*Task{},
 		info: map[string]*Info{}, asked: map[string]bool{}, wake: make(chan struct{}),

@@ -109,6 +109,15 @@ of kind `result`.
   `POST /api/teams/tasks/{id}/budget`; the worker is told to go on. A stopped
   task stays stopped until then. The task carries `budget`, `budgetUsed` and
   `budgetState` (`warned`, `stopped`).
+- **Circuit breakers**, with or without a budget: the usage report also says
+  how often the task's sessions' context was compacted (`compactions`) and
+  which command failed most often (`failing`: `command`, `count`). The task
+  stops at 3 compactions or 4 failures of one command, the same way as at its
+  budget: `stop: true`, a note to the delegator, and a question to the human
+  (let it go on, cancel, or leave it to the leader). The task's `breaker`
+  says why. The leader lets it go on with `team_task resume` (`task_id`);
+  the breakers then allow as many again. A task also over its budget needs
+  its budget raised first.
 
 Tasks finished more than a week ago are dropped when phei starts.
 
@@ -292,6 +301,15 @@ Its result reaches the leader as a `from_agents` message of kind `result`.
   leader can try it again one tier up and name it in `escalated_from` (a failed
   task of the same team); the task keeps `tier` and `escalatedFrom`, so the
   escalation rate can be measured. The approval question names the tier.
+- **An A/B comparison.** To learn which tier a kind of task needs, before
+  picking a cheaper one for good, the leader gives `compare_tiers` (2 or 3
+  different tiers, e.g. `["small", "default"]`) instead of `tier`. phei starts
+  the same task once per tier, each in its own worktree, titled
+  `… [A: small]`, `… [B: default]`, with the same budget and the same check:
+  a comparison needs `spec.done_when` or a `Done when:` line. Each needs a free
+  place (`spawn.max`), and with `ask` each asks you. The tasks share a
+  `compare` id; the stack compares their cost and outcome. The answer has
+  them all in `tasks`.
 
 **The spawner** is the service that starts sessions; phei only asks it:
 

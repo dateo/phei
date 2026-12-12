@@ -73,25 +73,25 @@ func budgetQuestion(t *testing.T, b *broker.Broker) broker.QuestionView {
 func TestBudgetWarnsStopsAndRaises(t *testing.T) {
 	b, m, task := budgetTask(t)
 	mb := &mailbox{b: b}
-	if _, stop, _ := m.ReportUsage("alice", task.ID, 500); stop || mb.count("lead", "") != 0 {
+	if _, stop, _ := m.ReportUsage("alice", task.ID, Usage{Used: 500}); stop || mb.count("lead", "") != 0 {
 		t.Fatal("at 50 %: stopped or told")
 	}
-	if _, _, err := m.ReportUsage("bob", task.ID, 500); !errors.Is(err, ErrNotFound) {
+	if _, _, err := m.ReportUsage("bob", task.ID, Usage{Used: 500}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("another user's task: %v", err)
 	}
-	got, stop, _ := m.ReportUsage("alice", task.ID, 820)
+	got, stop, _ := m.ReportUsage("alice", task.ID, Usage{Used: 820})
 	if stop || got.BudgetState != BudgetWarned {
 		t.Fatalf("at 82 %%: %+v %v", got, stop)
 	}
-	m.ReportUsage("alice", task.ID, 850)
+	m.ReportUsage("alice", task.ID, Usage{Used: 850})
 	if n := mb.count("lead", "used 82 % of its budget"); n != 1 {
 		t.Fatalf("the leader got %d warnings", n)
 	}
-	got, stop, _ = m.ReportUsage("alice", task.ID, 1200)
+	got, stop, _ = m.ReportUsage("alice", task.ID, Usage{Used: 1200})
 	if !stop || got.BudgetState != BudgetStopped || mb.count("lead", "used its budget: 1k of 1k") != 1 {
 		t.Fatalf("at 120 %%: %+v %v %+v", got, stop, mb.log["lead"])
 	}
-	if _, stop, _ = m.ReportUsage("alice", task.ID, 1250); !stop {
+	if _, stop, _ = m.ReportUsage("alice", task.ID, Usage{Used: 1250}); !stop {
 		t.Fatal("a stopped task went on before its budget was raised")
 	}
 	if _, err := m.SetBudget("alice", "sub", task.ID, 5000); !errors.Is(err, ErrForbidden) {
@@ -115,7 +115,7 @@ func TestBudgetWarnsStopsAndRaises(t *testing.T) {
 	if mb.count("w1", "raised the budget of task "+task.ID) != 1 {
 		t.Fatalf("worker not told: %+v", mb.log["w1"])
 	}
-	if _, stop, _ = m.ReportUsage("alice", task.ID, 1300); stop {
+	if _, stop, _ = m.ReportUsage("alice", task.ID, Usage{Used: 1300}); stop {
 		t.Fatal("stopped again under the new budget")
 	}
 }
@@ -123,7 +123,7 @@ func TestBudgetWarnsStopsAndRaises(t *testing.T) {
 func TestBudgetCancelAndLeader(t *testing.T) {
 	b, m, task := budgetTask(t)
 	mb := &mailbox{b: b}
-	m.ReportUsage("alice", task.ID, 1000)
+	m.ReportUsage("alice", task.ID, Usage{Used: 1000})
 	q := budgetQuestion(t, b)
 	if _, err := b.Answer(context.Background(), q.ID, "alice", "inbox", json.RawMessage(`"cancel"`)); err != nil {
 		t.Fatal(err)
@@ -132,17 +132,17 @@ func TestBudgetCancelAndLeader(t *testing.T) {
 	if mb.count("w1", "Stop working on it") != 1 {
 		t.Fatalf("worker not told: %+v", mb.log["w1"])
 	}
-	if _, stop, _ := m.ReportUsage("alice", task.ID, 2000); stop {
+	if _, stop, _ := m.ReportUsage("alice", task.ID, Usage{Used: 2000}); stop {
 		t.Fatal("a cancelled task is no longer stopped by its budget")
 	}
 
 	// The leader raises another task itself; no budget at all also works.
 	_, m2, t2 := budgetTask(t)
-	m2.ReportUsage("alice", t2.ID, 1000)
+	m2.ReportUsage("alice", t2.ID, Usage{Used: 1000})
 	if v, err := m2.SetBudget("alice", "lead", t2.ID, 0); err != nil || v.BudgetState != "" {
 		t.Fatalf("no budget: %+v %v", v, err)
 	}
-	if _, stop, _ := m2.ReportUsage("alice", t2.ID, 99999); stop {
+	if _, stop, _ := m2.ReportUsage("alice", t2.ID, Usage{Used: 99999}); stop {
 		t.Fatal("a task without budget stopped")
 	}
 }

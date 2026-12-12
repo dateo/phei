@@ -66,12 +66,34 @@ func tokens(n int64) string {
 	return fmt.Sprint(n)
 }
 
-// ReportUsage records the tokens task id has used so far. stop says the task
-// is over its budget: the reporter should interrupt its sessions. The
-// delegator is told once per step (warned, stopped), not on every report.
-func (m *Manager) ReportUsage(principal, id string, used int64) (task Task, stop bool, err error) {
-	if used < 0 {
-		return Task{}, false, fmt.Errorf("%w: used tokens are not negative", ErrInvalid)
+// Usage is what a task's sessions did, as whoever runs them counts it: the
+// tokens they used, how often their context was compacted, and the command
+// that failed most often.
+type Usage struct {
+	Used        int64    `json:"used"`
+	Compactions int      `json:"compactions"`
+	Failing     *Failing `json:"failing,omitempty"`
+}
+
+// Failing is a command that failed Count times in one session.
+type Failing struct {
+	Command string `json:"command"`
+	Count   int    `json:"count"`
+}
+
+// ReportUsage records what task id's sessions did. stop says the task is
+// over its budget or a circuit breaker stopped it (breaker.go): the reporter
+// should interrupt its sessions. The delegator is told once per step
+// (warned, stopped, tripped), not on every report.
+func (m *Manager) ReportUsage(principal, id string, u Usage) (task Task, stop bool, err error) {
+	if u.Used < 0 || u.Compactions < 0 || u.Failing != nil && u.Failing.Count < 0 {
+		return Task{}, false, fmt.Errorf("%w: counts are not negative", ErrInvalid)
+	}
+	if u.Failing != nil {
+		u.Failing.Command = cleanLine(u.Failing.Command, 200)
+		if u.Failing.Command == "" || u.Failing.Count == 0 {
+			u.Failing = nil
+		}
 	}
 	m.mu.Lock()
 	t, ok := m.tasks[id]
@@ -79,38 +101,49 @@ func (m *Manager) ReportUsage(principal, id string, used int64) (task Task, stop
 		m.mu.Unlock()
 		return Task{}, false, fmt.Errorf("%w: task %s", ErrNotFound, id)
 	}
-	if t.Budget == 0 || t.Status != TaskAssigned {
+	if t.Status != TaskAssigned {
 		m.mu.Unlock()
 		return *t, false, nil
 	}
-	was, now := t.BudgetState, budgetState(t.Budget, used)
+	was, now := t.BudgetState, budgetState(t.Budget, u.Used)
 	if now == BudgetWarned && was == BudgetStopped {
 		now = BudgetStopped // stays stopped until the budget is raised
 	}
-	t.BudgetUsed, t.BudgetState = used, now
-	if was != now {
+	t.BudgetUsed, t.BudgetState = u.Used, now
+	t.Compactions, t.Failing = u.Compactions, u.Failing
+	tripped := t.Breaker == "" && m.trip(t)
+	if was != now || tripped {
 		t.Updated = time.Now()
 	}
 	m.saveTask(t)
 	task = *t
 	m.mu.Unlock()
-	if was == now {
-		return task, now == BudgetStopped, nil
+	stop = task.BudgetState == BudgetStopped || task.Breaker != ""
+	if tripped {
+		m.tellDelegator(task, fmt.Sprintf("Task %s (%s) was stopped: %s. That is often a task too big for one session, or a loop "+
+			"that more turns will not fix. Split it into smaller tasks, cancel it, or let it go on with team_task (action resume); "+
+			"the user was asked too.", task.ID, task.Title, task.Breaker))
+		m.askStopped(task, fmt.Sprintf("Task %s of team %%s was stopped: %s.", task.ID, task.Breaker),
+			"Let it go on", func() { _, _ = m.Resume(task.Principal, "", task.ID) })
 	}
-	share := int(100 * float64(used) / float64(task.Budget))
+	if was == now {
+		return task, stop, nil
+	}
+	share := int(100 * float64(u.Used) / float64(task.Budget))
 	switch now {
 	case BudgetWarned:
 		m.tellDelegator(task, fmt.Sprintf("Task %s (%s) used %d %% of its budget: %s of %s tokens. At 100 %% it is stopped; "+
-			"raise it with team_task (action budget) if it needs more.", task.ID, task.Title, share, tokens(used), tokens(task.Budget)))
+			"raise it with team_task (action budget) if it needs more.", task.ID, task.Title, share, tokens(u.Used), tokens(task.Budget)))
 	case BudgetStopped:
 		m.tellDelegator(task, fmt.Sprintf("Task %s (%s) used its budget: %s of %s tokens. Its session was stopped. "+
 			"Raise the budget with team_task (action budget) to let it go on, or cancel it; the user was asked too.",
-			task.ID, task.Title, tokens(used), tokens(task.Budget)))
-		if err := m.askBudget(task); err != nil {
-			m.tellDelegator(task, "phei could not ask the user about task "+task.ID+": "+err.Error())
-		}
+			task.ID, task.Title, tokens(u.Used), tokens(task.Budget)))
+		raised := task.Budget + task.Budget/2
+		m.askStopped(task, fmt.Sprintf("Task %s of team %%s used its token budget (%s of %s) and was stopped.",
+			task.ID, tokens(task.BudgetUsed), tokens(task.Budget)),
+			"Raise it to "+tokens(raised)+" and go on", func() { _, _ = m.SetBudget(task.Principal, "", task.ID, raised) })
 	}
-	return task, now == BudgetStopped, nil
+	return task, stop, nil
 }
 
 // tellDelegator sends a note about task to the session that handed it on.
@@ -122,42 +155,46 @@ func (m *Manager) tellDelegator(task Task, text string) {
 	_, _ = m.b.SendAgentMessage(from, task.From, broker.AgentMessage{Kind: broker.MsgNote, TaskID: task.ID, Text: text})
 }
 
-// askBudget asks the human what to do with a task over its budget, and acts on the answer.
-func (m *Manager) askBudget(task Task) error {
+// askStopped asks the human what to do with a stopped task: go on (goOn),
+// cancel it, or leave it to the leader. why holds %s for the team's name.
+func (m *Manager) askStopped(task Task, why, goOnLabel string, goOn func()) {
 	t := m.team(task.TeamID)
 	sys := budgetSession(t.ID)
-	if _, err := m.b.OpenSession(sys, task.Principal, "phei"); err != nil {
-		return err
-	}
-	raised := task.Budget + task.Budget/2
-	q, err := m.b.Ask(context.Background(), sys, broker.AskRequest{
-		Prompt: fmt.Sprintf("Task %s of team %s used its token budget (%s of %s) and was stopped: %s\n\nWhat now?",
-			task.ID, t.Name, tokens(task.BudgetUsed), tokens(task.Budget), task.Title),
-		Kind: driver.KindChoice, Timeout: m.SpawnWait,
-		Options: []driver.Option{
-			{ID: budgetRaise, Label: "Raise it to " + tokens(raised) + " and go on"},
-			{ID: budgetDrop, Label: "Cancel the task"},
-			{ID: budgetLeave, Label: "Leave it to the leader"},
-		},
-	})
-	if err != nil {
-		return err
-	}
-	go func() {
-		got, err := m.b.Await(context.Background(), sys, q.ID, m.SpawnWait+time.Minute)
-		if err != nil || got.Answer == nil {
-			return // the leader decides
+	err := func() error {
+		if _, err := m.b.OpenSession(sys, task.Principal, "phei"); err != nil {
+			return err
 		}
-		var choice string
-		_ = json.Unmarshal(got.Answer.Value, &choice)
-		switch choice {
-		case budgetRaise:
-			_, _ = m.SetBudget(task.Principal, "", task.ID, raised)
-		case budgetDrop:
-			m.cancelOverBudget(task.ID)
+		q, err := m.b.Ask(context.Background(), sys, broker.AskRequest{
+			Prompt: fmt.Sprintf(why, t.Name) + " " + task.Title + "\n\nWhat now?",
+			Kind:   driver.KindChoice, Timeout: m.SpawnWait,
+			Options: []driver.Option{
+				{ID: budgetRaise, Label: goOnLabel},
+				{ID: budgetDrop, Label: "Cancel the task"},
+				{ID: budgetLeave, Label: "Leave it to the leader"},
+			},
+		})
+		if err != nil {
+			return err
 		}
+		go func() {
+			got, err := m.b.Await(context.Background(), sys, q.ID, m.SpawnWait+time.Minute)
+			if err != nil || got.Answer == nil {
+				return // the leader decides
+			}
+			var choice string
+			_ = json.Unmarshal(got.Answer.Value, &choice)
+			switch choice {
+			case budgetRaise:
+				goOn()
+			case budgetDrop:
+				m.cancelOverBudget(task.ID)
+			}
+		}()
+		return nil
 	}()
-	return nil
+	if err != nil {
+		m.tellDelegator(task, "phei could not ask the user about task "+task.ID+": "+err.Error())
+	}
 }
 
 // SetBudget gives task id a new budget: from its delegator or the team's
@@ -189,6 +226,9 @@ func (m *Manager) SetBudget(principal, sid, id string, budget int64) (Task, erro
 	}
 	was := t.BudgetState
 	t.Budget, t.BudgetState, t.Updated = budget, budgetState(budget, t.BudgetUsed), time.Now()
+	if t.Breaker != "" {
+		was = "" // still stopped by a breaker: the worker goes on only after resume
+	}
 	m.saveTask(t)
 	task := *t
 	m.mu.Unlock()
@@ -220,13 +260,13 @@ func (m *Manager) cancelOverBudget(id string) {
 		m.mu.Unlock()
 		return
 	}
-	t.Status, t.Result, t.Updated = TaskCancelled, "cancelled by the user: it used its token budget", time.Now()
+	t.Status, t.Result, t.Updated = TaskCancelled, "cancelled by the user after it was stopped", time.Now()
 	m.saveTask(t)
 	task := *t
 	m.mu.Unlock()
 	if task.Assignee != "" {
 		_, _ = m.b.SendAgentMessage(task.From, task.Assignee, broker.AgentMessage{Kind: broker.MsgNote, TaskID: id,
-			Text: fmt.Sprintf("The user cancelled task %s (%s): it used its token budget. Stop working on it.", id, task.Title)})
+			Text: fmt.Sprintf("The user cancelled task %s (%s) after it was stopped. Stop working on it.", id, task.Title)})
 	}
-	m.tellDelegator(task, fmt.Sprintf("The user cancelled task %s (%s): it used its token budget.", id, task.Title))
+	m.tellDelegator(task, fmt.Sprintf("The user cancelled task %s (%s) after it was stopped.", id, task.Title))
 }
