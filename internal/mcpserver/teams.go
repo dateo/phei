@@ -56,7 +56,8 @@ func (s *Server) addTeamTools(srv *mcp.Server) {
 		Description: "As leader of a team the human made, start an interactive session on one of the team's agents (agent) " +
 			"working on a new task (title, instructions) in a git worktree of your repository. The human may be asked first; " +
 			"the call returns at once with the task. Its result, or why it did not start, comes to you as a from_agents " +
-			"message of kind result. The team allows only a few such sessions at a time.",
+			"message of kind result. The team allows only a few such sessions at a time. Pick the tier the task needs, not " +
+			"the largest; when a spawned task failed, spawn it again one tier up with escalated_from.",
 	}, s.teamSpawn)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "team_question",
@@ -226,9 +227,11 @@ func (s *Server) teamTask(ctx context.Context, req *mcp.CallToolRequest, in Team
 }
 
 type TeamSpawnIn struct {
-	Agent        string `json:"agent" jsonschema:"one of the team's agents, e.g. claude-2"`
-	Title        string `json:"title" jsonschema:"the task, one line"`
-	Instructions string `json:"instructions" jsonschema:"what the session should do, and what to report"`
+	Agent         string `json:"agent" jsonschema:"one of the team's agents, e.g. claude-2"`
+	Title         string `json:"title" jsonschema:"the task, one line"`
+	Instructions  string `json:"instructions" jsonschema:"what the session should do, and what to report"`
+	Tier          string `json:"tier,omitempty" jsonschema:"small, default or large: the cheapest models that do the task reliably. small: mechanical work (renames, lint and format fixes, docs, sweeps, simple tests). default: ordinary features and fixes. large: architecture, reviews, cross-repository or risky changes. Empty is default."`
+	EscalatedFrom string `json:"escalated_from,omitempty" jsonschema:"the id of a failed task of your team this one tries again, usually one tier up"`
 }
 
 func (s *Server) teamSpawn(ctx context.Context, req *mcp.CallToolRequest, in TeamSpawnIn) (*mcp.CallToolResult, TaskOut, error) {
@@ -236,7 +239,8 @@ func (s *Server) teamSpawn(ctx context.Context, req *mcp.CallToolRequest, in Tea
 	if err != nil {
 		return nil, TaskOut{}, err
 	}
-	t, err := s.teams.Spawn(s.principalOf(req), sid, in.Agent, in.Title, in.Instructions)
+	t, err := s.teams.Spawn(s.principalOf(req), sid, in.Agent, in.Title, in.Instructions,
+		teams.SpawnOpts{Tier: in.Tier, EscalatedFrom: in.EscalatedFrom})
 	if err != nil {
 		return nil, TaskOut{}, err
 	}

@@ -1,5 +1,9 @@
 # Documentation update log
 
+## 2026-12-12
+
+* **New**: [Agent teams](agent-teams.md): `team_spawn` takes a model `tier` (`small`, `default`, `large`) and `escalated_from`, the failed task a new one tries again one tier up. phei passes the tier to the spawner, keeps both on the task and names the tier in the approval question.
+
 ## 2026-12-11
 
 * **Update**: Dependencies: Go 1.27.5, current Go modules and CI actions. The pages name no Go or action versions, so none changed; the [Docker](docker.md) image still builds from `golang:1.27-trixie`, which now carries Go 1.27.5.

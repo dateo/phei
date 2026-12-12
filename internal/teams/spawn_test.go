@@ -131,7 +131,7 @@ func approval(t *testing.T, b *broker.Broker) broker.QuestionView {
 
 func TestSpawnFreeStartsTheSessionAtOnce(t *testing.T) {
 	_, m, team, f := spawnTeam(t, SpawnFree)
-	task, err := m.Spawn("alice", "lead", "claude-2", "Fix the tests", "Make go test pass.")
+	task, err := m.Spawn("alice", "lead", "claude-2", "Fix the tests", "Make go test pass.", SpawnOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestSpawnFreeStartsTheSessionAtOnce(t *testing.T) {
 
 func TestSpawnAskWaitsForTheUsersYes(t *testing.T) {
 	b, m, _, f := spawnTeam(t, "")
-	task, err := m.Spawn("alice", "lead", "claude-2", "Fix the tests", "Make go test pass.")
+	task, err := m.Spawn("alice", "lead", "claude-2", "Fix the tests", "Make go test pass.", SpawnOpts{})
 	if err != nil || task.Status != TaskApproval {
 		t.Fatalf("%+v %v", task, err)
 	}
@@ -172,7 +172,7 @@ func TestSpawnAskWaitsForTheUsersYes(t *testing.T) {
 
 func TestSpawnAskNoFailsTheTaskToTheLeader(t *testing.T) {
 	b, m, _, f := spawnTeam(t, "")
-	task, _ := m.Spawn("alice", "lead", "claude-2", "Fix the tests", "Make go test pass.")
+	task, _ := m.Spawn("alice", "lead", "claude-2", "Fix the tests", "Make go test pass.", SpawnOpts{})
 	q := approval(t, b)
 	if _, err := b.Answer(context.Background(), q.ID, "alice", "inbox", json.RawMessage("false")); err != nil {
 		t.Fatal(err)
@@ -194,7 +194,7 @@ func TestSpawnAskNoFailsTheTaskToTheLeader(t *testing.T) {
 // Review Focus 1: the approval belongs to the user, not to the leader.
 func TestTheLeaderCannotAnswerItsOwnApproval(t *testing.T) {
 	b, m, _, _ := spawnTeam(t, "")
-	_, _ = m.Spawn("alice", "lead", "claude-2", "Fix the tests", "Make go test pass.")
+	_, _ = m.Spawn("alice", "lead", "claude-2", "Fix the tests", "Make go test pass.", SpawnOpts{})
 	q := approval(t, b)
 	if _, err := m.AnswerQuestion(context.Background(), "alice", "lead", q.ID, json.RawMessage("true"), ""); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("leader answered its approval: %v", err)
@@ -217,7 +217,7 @@ func TestSpawnRefusals(t *testing.T) {
 		{"lead", "box", ErrInvalid},         // a worker by its name
 	}
 	for _, c := range cases {
-		if _, err := m.Spawn("alice", c.sid, c.agent, "x", "y"); !errors.Is(err, c.want) {
+		if _, err := m.Spawn("alice", c.sid, c.agent, "x", "y", SpawnOpts{}); !errors.Is(err, c.want) {
 			t.Errorf("%s → %s: %v", c.sid, c.agent, err)
 		}
 	}
@@ -229,11 +229,11 @@ func TestSpawnRefusals(t *testing.T) {
 func TestSpawnWithoutSpawnerOrGitRoot(t *testing.T) {
 	_, m, _, _ := spawnTeam(t, SpawnFree)
 	m.Report("lead", func(i *Info) { i.GitRoot = "" })
-	if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y"); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "repository") {
+	if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y", SpawnOpts{}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "repository") {
 		t.Fatalf("no git root: %v", err)
 	}
 	m.Spawner = nil
-	if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y"); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "cannot start sessions") {
+	if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y", SpawnOpts{}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "cannot start sessions") {
 		t.Fatalf("no spawner: %v", err)
 	}
 }
@@ -242,12 +242,12 @@ func TestSpawnWithoutSpawnerOrGitRoot(t *testing.T) {
 func TestSpawnLimitCountsPendingApprovals(t *testing.T) {
 	b, m, _, _ := spawnTeam(t, SpawnAsk) // Max 2
 	for range 2 {
-		if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y"); err != nil {
+		if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y", SpawnOpts{}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	_ = approval(t, b)
-	if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y"); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "2") {
+	if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y", SpawnOpts{}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "2") {
 		t.Fatalf("third spawn: %v", err)
 	}
 }
@@ -258,7 +258,7 @@ func TestSpawnerErrorFailsTheTaskAndFreesThePlace(t *testing.T) {
 	b, m, _, f := spawnTeam(t, SpawnFree) // Max 2
 	f.fail = errors.New("relay of claude-2 is not connected")
 	for range 2 {
-		task, err := m.Spawn("alice", "lead", "claude-2", "x", "y")
+		task, err := m.Spawn("alice", "lead", "claude-2", "x", "y", SpawnOpts{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -276,7 +276,7 @@ func TestSpawnerErrorFailsTheTaskAndFreesThePlace(t *testing.T) {
 		return false
 	})
 	f.fail = nil
-	if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y"); err != nil {
+	if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y", SpawnOpts{}); err != nil {
 		t.Fatalf("place not freed: %v", err)
 	}
 }
@@ -294,7 +294,7 @@ func TestOpenApprovalsFailAfterARestart(t *testing.T) {
 // user's inbox otherwise, where a yes starts nothing: nobody awaits it.
 func TestOrphanedApprovalsAreCancelledAfterARestart(t *testing.T) {
 	b, m, team, _ := spawnTeam(t, "")
-	if _, err := m.Spawn("alice", "lead", "claude-2", "review", "do it"); err != nil {
+	if _, err := m.Spawn("alice", "lead", "claude-2", "review", "do it", SpawnOpts{}); err != nil {
 		t.Fatal(err)
 	}
 	q := approval(t, b)
@@ -325,8 +325,8 @@ func TestOrphanedApprovalsAreCancelledAfterARestart(t *testing.T) {
 // Review fix: the leader frees a place by cancelling a spawned task.
 func TestLeaderCancelsASpawnedTask(t *testing.T) {
 	_, m, _, _ := spawnTeam(t, SpawnFree) // Max 2
-	a, _ := m.Spawn("alice", "lead", "claude-2", "x", "y")
-	b2, _ := m.Spawn("alice", "lead", "claude-2", "x", "y")
+	a, _ := m.Spawn("alice", "lead", "claude-2", "x", "y", SpawnOpts{})
+	b2, _ := m.Spawn("alice", "lead", "claude-2", "x", "y", SpawnOpts{})
 	if _, err := m.CancelSpawn("alice", "other", a.ID); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("a member cancelled: %v", err)
 	}
@@ -336,7 +336,7 @@ func TestLeaderCancelsASpawnedTask(t *testing.T) {
 	if got := m.Task(a.ID); got.Status != TaskCancelled {
 		t.Fatalf("cancelled: %+v", got)
 	}
-	if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y"); err != nil {
+	if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y", SpawnOpts{}); err != nil {
 		t.Fatalf("place not freed: %v", err)
 	}
 	_ = b2
@@ -348,19 +348,19 @@ func TestVanishedSpawnedSessionFreesItsPlace(t *testing.T) {
 	b, m, _, _ := spawnTeam(t, SpawnFree) // Max 2
 	m.SpawnGone = time.Millisecond
 	for _, sid := range []string{"s1", "s2"} {
-		task, _ := m.Spawn("alice", "lead", "claude-2", "x", "y")
+		task, _ := m.Spawn("alice", "lead", "claude-2", "x", "y", SpawnOpts{})
 		eventually(t, "not spawning", func() bool { return m.Task(task.ID).Status == TaskSpawning })
 		openAs(t, b, "alice", "claude-2", sid)
 		if _, err := m.TakeSpawned("alice", sid, task.TeamID, task.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y"); err == nil {
+	if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y", SpawnOpts{}); err == nil {
 		t.Fatal("over the limit while both sessions live")
 	}
 	time.Sleep(5 * time.Millisecond)
 	openAs(t, b, "alice", "claude-2", "s2") // s2 still reports; s1 was killed without a SessionEnd
-	if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y"); err != nil {
+	if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y", SpawnOpts{}); err != nil {
 		t.Fatalf("the vanished session still holds its place: %v", err)
 	}
 }
@@ -369,7 +369,7 @@ func TestVanishedSpawnedSessionFreesItsPlace(t *testing.T) {
 // of the team does not start a session there.
 func TestApprovalAfterTheAgentLeftTheTeam(t *testing.T) {
 	b, m, team, f := spawnTeam(t, "")
-	task, _ := m.Spawn("alice", "lead", "claude-2", "x", "y")
+	task, _ := m.Spawn("alice", "lead", "claude-2", "x", "y", SpawnOpts{})
 	q := approval(t, b)
 	agents := []string{"claude-1"}
 	if _, err := m.Update("alice", team.ID, nil, &agents, nil, nil); err != nil {
@@ -381,5 +381,34 @@ func TestApprovalAfterTheAgentLeftTheTeam(t *testing.T) {
 	eventually(t, "not failed", func() bool { return m.Task(task.ID).Status == TaskFailed })
 	if len(f.calls()) != 0 {
 		t.Fatal("started on an agent no longer in the team")
+	}
+}
+
+// TestSpawnTierAndEscalation: the tier reaches the spawner and the task; a
+// failed task can be tried again one tier up, naming it in escalated_from.
+func TestSpawnTierAndEscalation(t *testing.T) {
+	_, m, _, f := spawnTeam(t, SpawnFree)
+	if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y", SpawnOpts{Tier: "huge"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown tier: %v", err)
+	}
+	f.fail = errors.New("no")
+	small, err := m.Spawn("alice", "lead", "claude-2", "Rename", "Rename Foo to Bar.", SpawnOpts{Tier: TierSmall})
+	if err != nil || small.Tier != TierSmall {
+		t.Fatalf("%+v %v", small, err)
+	}
+	eventually(t, "not failed", func() bool { return m.Task(small.ID).Status == TaskFailed })
+	if got := f.calls()[0]; got.Tier != TierSmall {
+		t.Fatalf("request tier %q", got.Tier)
+	}
+	f.fail = nil
+	if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y", SpawnOpts{EscalatedFrom: "k_nope"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown escalated_from: %v", err)
+	}
+	again, err := m.Spawn("alice", "lead", "claude-2", "Rename", "Rename Foo to Bar.", SpawnOpts{Tier: TierDefault, EscalatedFrom: small.ID})
+	if err != nil || again.Tier != "" || again.EscalatedFrom != small.ID {
+		t.Fatalf("escalated: %+v %v", again, err)
+	}
+	if _, err := m.Spawn("alice", "lead", "claude-2", "x", "y", SpawnOpts{EscalatedFrom: again.ID}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("escalated from an unfinished task: %v", err)
 	}
 }
