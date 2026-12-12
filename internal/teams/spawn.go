@@ -75,6 +75,7 @@ var SpawnTiers = []string{TierSmall, TierDefault, TierLarge}
 type SpawnOpts struct {
 	Tier          string
 	EscalatedFrom string
+	Spec          *TaskSpec // the structured task (handoff.go)
 }
 
 // SpawnRequest asks the spawner to start a session of Agent for team Team
@@ -142,8 +143,13 @@ func unfinishedSpawn(t *Task) bool {
 // task's result.
 func (m *Manager) Spawn(principal, sid, agent, title, instructions string, opts SpawnOpts) (Task, error) {
 	title, instructions, agent = strings.TrimSpace(title), strings.TrimSpace(instructions), strings.TrimSpace(agent)
+	spec, err := opts.Spec.clean()
+	if err != nil {
+		return Task{}, err
+	}
+	instructions = instructionsWith(instructions, spec)
 	if title == "" || instructions == "" {
-		return Task{}, fmt.Errorf("%w: a task needs a title and instructions", ErrInvalid)
+		return Task{}, fmt.Errorf("%w: a task needs a title and instructions or a spec", ErrInvalid)
 	}
 	if opts.Tier == TierDefault {
 		opts.Tier = ""
@@ -177,7 +183,7 @@ func (m *Manager) Spawn(principal, sid, agent, title, instructions string, opts 
 	now := time.Now()
 	task := &Task{ID: newID("k"), TeamID: t.ID, Principal: principal, From: sid, FromAgent: s.Agent,
 		Title: title, Instructions: instructions, Status: TaskSpawning, SpawnAgent: agent, Root: root,
-		Tier: opts.Tier, EscalatedFrom: opts.EscalatedFrom, Created: now, Updated: now}
+		Tier: opts.Tier, EscalatedFrom: opts.EscalatedFrom, Spec: spec, Created: now, Updated: now}
 	if policy.Mode == SpawnAsk {
 		task.Status = TaskApproval
 	}
@@ -289,7 +295,8 @@ func (m *Manager) spawnStarted(id string) {
 
 func spawnPrompt(t Task, leader string) string {
 	return fmt.Sprintf("%s\n\n%s\n\n(Task %s from %s, your team's leader. You work in a git worktree of your own; commit there, "+
-		"the leader merges. When done, report with team_task: action done or failed, task %s, and a result.)",
+		"the leader merges. When done, report with team_task: action done or failed, task %s, and a report: summary, branch, "+
+		"commit, changed, verified (the check you ran) with its output as evidence, and open_questions.)",
 		t.Title, t.Instructions, t.ID, leader, t.ID)
 }
 

@@ -197,7 +197,7 @@ func TestSpawnedTaskCompletes(t *testing.T) {
 	f := spawnSetup(t)
 	task := f.spawn("claude-2")
 	f.hook("s1", "claude-2", task.ID, "SessionStart", nil, 0)
-	if _, err := f.tm.Complete("cc-s1", task.ID, true, "all green on spawn/shop/"+task.ID); err != nil {
+	if _, err := f.tm.Complete("cc-s1", task.ID, true, "all green on spawn/shop/"+task.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !f.leaderTold(task.ID, "all green") {
@@ -215,7 +215,7 @@ func TestSpawnedSessionNeverLeadsAfterItsTask(t *testing.T) {
 	f := spawnSetup(t)
 	task := f.spawn("claude-1")
 	f.hook("s1", "claude-1", task.ID, "SessionStart", nil, 0)
-	if _, err := f.tm.Complete("cc-s1", task.ID, true, "done"); err != nil {
+	if _, err := f.tm.Complete("cc-s1", task.ID, true, "done", nil); err != nil {
 		t.Fatal(err)
 	}
 	leader := "claude-1"

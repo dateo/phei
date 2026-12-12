@@ -167,25 +167,26 @@ func (s *Server) leaveWorker(w http.ResponseWriter, r *http.Request, p string) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// completeTask reports a task's outcome: {session_id, ok, result}.
+// completeTask reports a task's outcome: {session_id, ok, result, report}.
 func (s *Server) completeTask(w http.ResponseWriter, r *http.Request, p string) {
 	if s.noTeams(w) {
 		return
 	}
 	var in struct {
-		SessionID string `json:"session_id"`
-		OK        bool   `json:"ok"`
-		Result    string `json:"result"`
+		SessionID string            `json:"session_id"`
+		OK        bool              `json:"ok"`
+		Result    string            `json:"result"`
+		Report    *teams.TaskReport `json:"report"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&in); err != nil {
-		writeErr(w, http.StatusBadRequest, "send {\"session_id\", \"ok\", \"result\"}")
+		writeErr(w, http.StatusBadRequest, "send {\"session_id\", \"ok\", \"result\", \"report\"}")
 		return
 	}
 	if _, err := s.b.OpenSession(in.SessionID, p, ""); err != nil {
 		writeBrokerErr(w, err)
 		return
 	}
-	t, err := s.teams.Complete(in.SessionID, r.PathValue("id"), in.OK, in.Result)
+	t, err := s.teams.Complete(in.SessionID, r.PathValue("id"), in.OK, in.Result, in.Report)
 	if err != nil {
 		writeBrokerErr(w, err)
 		return
