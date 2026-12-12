@@ -77,6 +77,7 @@ type SpawnOpts struct {
 	EscalatedFrom string
 	Spec          *TaskSpec // the structured task (handoff.go)
 	Budget        int64     // tokens; 0 none (budget.go)
+	Compare       string    // the A/B comparison it is part of (compare.go)
 }
 
 // SpawnRequest asks the spawner to start a session of Agent for team Team
@@ -189,7 +190,7 @@ func (m *Manager) Spawn(principal, sid, agent, title, instructions string, opts 
 	now := time.Now()
 	task := &Task{ID: newID("k"), TeamID: t.ID, Principal: principal, From: sid, FromAgent: s.Agent,
 		Title: title, Instructions: instructions, Status: TaskSpawning, SpawnAgent: agent, Root: root,
-		Tier: opts.Tier, EscalatedFrom: opts.EscalatedFrom, Spec: spec, Budget: opts.Budget, Created: now, Updated: now}
+		Tier: opts.Tier, EscalatedFrom: opts.EscalatedFrom, Spec: spec, Budget: opts.Budget, Compare: opts.Compare, Created: now, Updated: now}
 	if policy.Mode == SpawnAsk {
 		task.Status = TaskApproval
 	}
