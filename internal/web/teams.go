@@ -27,6 +27,8 @@ func (s *Server) teamRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/teams/workers/{id}/next", s.authed(s.nextTask))
 	mux.HandleFunc("DELETE /api/teams/workers/{id}", s.authed(s.leaveWorker))
 	mux.HandleFunc("POST /api/teams/tasks/{id}/complete", s.authed(s.completeTask))
+	mux.HandleFunc("POST /api/teams/tasks/{id}/usage", s.admin(s.taskUsage))
+	mux.HandleFunc("POST /api/teams/tasks/{id}/budget", s.admin(s.taskBudget))
 }
 
 func (s *Server) noTeams(w http.ResponseWriter) bool {
@@ -167,25 +169,26 @@ func (s *Server) leaveWorker(w http.ResponseWriter, r *http.Request, p string) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// completeTask reports a task's outcome: {session_id, ok, result}.
+// completeTask reports a task's outcome: {session_id, ok, result, report}.
 func (s *Server) completeTask(w http.ResponseWriter, r *http.Request, p string) {
 	if s.noTeams(w) {
 		return
 	}
 	var in struct {
-		SessionID string `json:"session_id"`
-		OK        bool   `json:"ok"`
-		Result    string `json:"result"`
+		SessionID string            `json:"session_id"`
+		OK        bool              `json:"ok"`
+		Result    string            `json:"result"`
+		Report    *teams.TaskReport `json:"report"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&in); err != nil {
-		writeErr(w, http.StatusBadRequest, "send {\"session_id\", \"ok\", \"result\"}")
+		writeErr(w, http.StatusBadRequest, "send {\"session_id\", \"ok\", \"result\", \"report\"}")
 		return
 	}
 	if _, err := s.b.OpenSession(in.SessionID, p, ""); err != nil {
 		writeBrokerErr(w, err)
 		return
 	}
-	t, err := s.teams.Complete(in.SessionID, r.PathValue("id"), in.OK, in.Result)
+	t, err := s.teams.Complete(in.SessionID, r.PathValue("id"), in.OK, in.Result, in.Report)
 	if err != nil {
 		writeBrokerErr(w, err)
 		return
@@ -280,4 +283,46 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request, p string) 
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// taskUsage records the tokens a task's sessions used, {used}, as counted by
+// whoever runs them (marathon's broker): {task, stop}. stop says the task is
+// over its budget and its sessions should be interrupted.
+func (s *Server) taskUsage(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	var in struct {
+		Used int64 `json:"used"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "send {\"used\"}")
+		return
+	}
+	t, stop, err := s.teams.ReportUsage(p, r.PathValue("id"), in.Used)
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"task": t, "stop": stop})
+}
+
+// taskBudget sets a task's token budget, {budget}, as the user: a task stopped at its budget goes on.
+func (s *Server) taskBudget(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	var in struct {
+		Budget int64 `json:"budget"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "send {\"budget\"}")
+		return
+	}
+	t, err := s.teams.SetBudget(p, "", r.PathValue("id"), in.Budget)
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	writeJSON(w, t)
 }

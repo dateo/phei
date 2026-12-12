@@ -46,15 +46,20 @@ func (s *Server) addTeamTools(srv *mcp.Server) {
 	}, s.teamMessage)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "team_task",
-		Description: "action delegate: hand a task (title, instructions) to a member (to) or to whoever is free, such as an idle " +
-			"worker; you get its result as a from_agents message. action take: take a task offered to you (task_id) or the oldest " +
-			"open one. action done / failed: report a task you took, with result (what you did and where: branch, files). " +
-			"action cancel: as leader, cancel a task you started with team_spawn (task_id), freeing its place.",
+		Description: "action delegate: hand a task (title, and spec: goal, scope, constraints, done_when, inputs; or free-text " +
+			"instructions) to a member (to) or to whoever is free, such as an idle worker; you get its report as a from_agents message, " +
+			"so you never need the worker's transcript. action take: take a task offered to you (task_id) or the oldest open one. " +
+			"action done / failed: report a task you took with report (summary, branch, commit, changed, verified: the done_when " +
+			"check you ran, evidence: its output, open_questions). " +
+			"action cancel: as leader, cancel a task you started with team_spawn (task_id), freeing its place. " +
+			"Give a task a token budget (delegate, team_spawn: budget) when it could run away: at 80 % you are warned, at 100 % " +
+			"its session is stopped and the human asked; action budget (task_id, budget) raises it and lets the task go on.",
 	}, s.teamTask)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "team_spawn",
 		Description: "As leader of a team the human made, start an interactive session on one of the team's agents (agent) " +
-			"working on a new task (title, instructions) in a git worktree of your repository. The human may be asked first; " +
+			"working on a new task (title, and spec: goal, scope, constraints, done_when, inputs; or free-text instructions) " +
+			"in a git worktree of your repository. The human may be asked first; " +
 			"the call returns at once with the task. Its result, or why it did not start, comes to you as a from_agents " +
 			"message of kind result. The team allows only a few such sessions at a time. Pick the tier the task needs, not " +
 			"the largest; when a spawned task failed, spawn it again one tier up with escalated_from.",
@@ -185,12 +190,50 @@ func (s *Server) teamMessage(ctx context.Context, req *mcp.CallToolRequest, in T
 }
 
 type TeamTaskIn struct {
-	Action       string `json:"action" jsonschema:"delegate, take, done or failed"`
-	Title        string `json:"title,omitempty" jsonschema:"delegate: one line"`
-	Instructions string `json:"instructions,omitempty" jsonschema:"delegate: everything the other agent needs: the goal, where (repository, branch), what is done, what to watch"`
-	To           string `json:"to,omitempty" jsonschema:"delegate: a member's session id; empty for whoever is free"`
-	TaskID       string `json:"task_id,omitempty" jsonschema:"take (optional), done, failed"`
-	Result       string `json:"result,omitempty" jsonschema:"done/failed: what you did and where, or why it failed"`
+	Action       string    `json:"action" jsonschema:"delegate, take, done, failed or budget"`
+	Title        string    `json:"title,omitempty" jsonschema:"delegate: one line"`
+	Instructions string    `json:"instructions,omitempty" jsonschema:"delegate: everything the other agent needs: the goal, where (repository, branch), what is done, what to watch"`
+	To           string    `json:"to,omitempty" jsonschema:"delegate: a member's session id; empty for whoever is free"`
+	TaskID       string    `json:"task_id,omitempty" jsonschema:"take (optional), done, failed"`
+	Result       string    `json:"result,omitempty" jsonschema:"done/failed: free text; prefer report"`
+	Spec         *SpecIn   `json:"spec,omitempty" jsonschema:"delegate: the task as structured fields; preferred over free-text instructions"`
+	Report       *ReportIn `json:"report,omitempty" jsonschema:"done/failed: your result as structured fields; preferred over free-text result"`
+	Budget       int64     `json:"budget,omitempty" jsonschema:"delegate: the task's token budget (0 or empty: none); budget: its new budget"`
+}
+
+// SpecIn is a structured task for team_task delegate and team_spawn.
+type SpecIn struct {
+	Goal        string   `json:"goal" jsonschema:"what the task should achieve, in a few sentences"`
+	Scope       []string `json:"scope,omitempty" jsonschema:"repositories, folders or files it works on"`
+	Constraints []string `json:"constraints,omitempty" jsonschema:"what not to do, limits to keep"`
+	DoneWhen    string   `json:"done_when" jsonschema:"a check anyone can run that shows the task is done, such as a test or a command's output"`
+	Inputs      []string `json:"inputs,omitempty" jsonschema:"links, artifacts or earlier results it needs"`
+}
+
+func (s *SpecIn) spec() *teams.TaskSpec {
+	if s == nil {
+		return nil
+	}
+	return &teams.TaskSpec{Goal: s.Goal, Scope: s.Scope, Constraints: s.Constraints, DoneWhen: s.DoneWhen, Inputs: s.Inputs}
+}
+
+// ReportIn is a structured result for team_task done and failed.
+type ReportIn struct {
+	Summary       string   `json:"summary" jsonschema:"what you did, or why it failed"`
+	Branch        string   `json:"branch,omitempty"`
+	Commit        string   `json:"commit,omitempty"`
+	Changed       []string `json:"changed,omitempty" jsonschema:"what changed, one line each"`
+	Verified      string   `json:"verified,omitempty" jsonschema:"the check you ran (the task's done_when); required for done when the task has one"`
+	Evidence      string   `json:"evidence,omitempty" jsonschema:"the check's output, trimmed to what shows the result"`
+	OpenQuestions []string `json:"open_questions,omitempty" jsonschema:"what the leader still has to decide"`
+}
+
+func (r *ReportIn) report() *teams.TaskReport {
+	if r == nil {
+		return nil
+	}
+	return &teams.TaskReport{Summary: r.Summary, Branch: r.Branch, Commit: r.Commit, Changed: r.Changed,
+		Verified: r.Verified, Evidence: r.Evidence, OpenQuestions: r.OpenQuestions}
 }
 
 type TaskOut struct {
@@ -209,16 +252,19 @@ func (s *Server) teamTask(ctx context.Context, req *mcp.CallToolRequest, in Team
 	note := ""
 	switch in.Action {
 	case "delegate":
-		t, err = s.teams.Delegate(p, sid, in.To, in.Title, in.Instructions)
+		t, err = s.teams.Delegate(p, sid, in.To, in.Title, in.Instructions, teams.TaskOpts{Spec: in.Spec.spec(), Budget: in.Budget})
 		note = "Delegated. Its result comes to you as a from_agents message of kind result."
 	case "take":
 		t, err = s.teams.Take(sid, in.TaskID)
 		note = "It's yours: do it, then report with action done or failed."
 	case "done", "failed":
-		t, err = s.teams.Complete(sid, in.TaskID, in.Action == "done", in.Result)
+		t, err = s.teams.Complete(sid, in.TaskID, in.Action == "done", in.Result, in.Report.report())
 		note = "Reported to whoever delegated it."
+	case "budget":
+		t, err = s.teams.SetBudget(p, sid, in.TaskID, in.Budget)
+		note = "Budget set. A task stopped at its budget goes on; its worker is told."
 	default:
-		err = fmt.Errorf("%w: action is delegate, take, done or failed", broker.ErrInvalid)
+		err = fmt.Errorf("%w: action is delegate, take, done, failed or budget", broker.ErrInvalid)
 	}
 	if err != nil {
 		return nil, TaskOut{}, err
@@ -227,11 +273,13 @@ func (s *Server) teamTask(ctx context.Context, req *mcp.CallToolRequest, in Team
 }
 
 type TeamSpawnIn struct {
-	Agent         string `json:"agent" jsonschema:"one of the team's agents, e.g. claude-2"`
-	Title         string `json:"title" jsonschema:"the task, one line"`
-	Instructions  string `json:"instructions" jsonschema:"what the session should do, and what to report"`
-	Tier          string `json:"tier,omitempty" jsonschema:"small, default or large: the cheapest models that do the task reliably. small: mechanical work (renames, lint and format fixes, docs, sweeps, simple tests). default: ordinary features and fixes. large: architecture, reviews, cross-repository or risky changes. Empty is default."`
-	EscalatedFrom string `json:"escalated_from,omitempty" jsonschema:"the id of a failed task of your team this one tries again, usually one tier up"`
+	Agent         string  `json:"agent" jsonschema:"one of the team's agents, e.g. claude-2"`
+	Title         string  `json:"title" jsonschema:"the task, one line"`
+	Instructions  string  `json:"instructions" jsonschema:"what the session should do, and what to report"`
+	Tier          string  `json:"tier,omitempty" jsonschema:"small, default or large: the cheapest models that do the task reliably. small: mechanical work (renames, lint and format fixes, docs, sweeps, simple tests). default: ordinary features and fixes. large: architecture, reviews, cross-repository or risky changes. Empty is default."`
+	EscalatedFrom string  `json:"escalated_from,omitempty" jsonschema:"the id of a failed task of your team this one tries again, usually one tier up"`
+	Spec          *SpecIn `json:"spec,omitempty" jsonschema:"the task as structured fields; preferred over free-text instructions"`
+	Budget        int64   `json:"budget,omitempty" jsonschema:"the task's token budget (0 or empty: none): at 80 % you are warned, at 100 % the session is stopped and the human asked"`
 }
 
 func (s *Server) teamSpawn(ctx context.Context, req *mcp.CallToolRequest, in TeamSpawnIn) (*mcp.CallToolResult, TaskOut, error) {
@@ -240,7 +288,7 @@ func (s *Server) teamSpawn(ctx context.Context, req *mcp.CallToolRequest, in Tea
 		return nil, TaskOut{}, err
 	}
 	t, err := s.teams.Spawn(s.principalOf(req), sid, in.Agent, in.Title, in.Instructions,
-		teams.SpawnOpts{Tier: in.Tier, EscalatedFrom: in.EscalatedFrom})
+		teams.SpawnOpts{Tier: in.Tier, EscalatedFrom: in.EscalatedFrom, Spec: in.Spec.spec(), Budget: in.Budget})
 	if err != nil {
 		return nil, TaskOut{}, err
 	}

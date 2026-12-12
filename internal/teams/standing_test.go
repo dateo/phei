@@ -255,7 +255,7 @@ func TestDeleteTellsAboutDroppedTasks(t *testing.T) {
 	openAs(t, b, "alice", "claude-3", "s3")
 	_, _ = m.Join("alice", "s2", team.ID, "", false)
 	_, _ = m.Join("alice", "s3", team.ID, "", false)
-	task, err := m.Delegate("alice", "s2", "s3", "Port the API", "see db/")
+	task, err := m.Delegate("alice", "s2", "s3", "Port the API", "see db/", TaskOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}

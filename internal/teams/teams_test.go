@@ -174,10 +174,10 @@ func TestTasks(t *testing.T) {
 	m.Join("alice", "w2", "", "lead", true)
 	ctx := context.Background()
 
-	if _, err := m.Delegate("alice", "lead", "", "", "x"); !errors.Is(err, ErrInvalid) {
+	if _, err := m.Delegate("alice", "lead", "", "", "x", TaskOpts{}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a task without a title: %v", err)
 	}
-	task, err := m.Delegate("alice", "lead", "", "Write the migration", "Add a users.email index on branch db.")
+	task, err := m.Delegate("alice", "lead", "", "Write the migration", "Add a users.email index on branch db.", TaskOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,10 +204,10 @@ func TestTasks(t *testing.T) {
 	if !ok || got.ID != task.ID || got.Attempts != 2 {
 		t.Fatalf("second worker: %+v %v", got, ok)
 	}
-	if _, err := m.Complete("w1", task.ID, true, "x"); !errors.Is(err, ErrNotFound) {
+	if _, err := m.Complete("w1", task.ID, true, "x", nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("the old assignee completed it: %v", err)
 	}
-	done, err := m.Complete("w2", task.ID, true, "Index added, branch db, commit abc123.")
+	done, err := m.Complete("w2", task.ID, true, "Index added, branch db, commit abc123.", nil)
 	if err != nil || done.Status != TaskDone {
 		t.Fatalf("complete: %+v %v", done, err)
 	}
@@ -216,7 +216,7 @@ func TestTasks(t *testing.T) {
 	}
 
 	// A task for a named member reaches it as a message; it takes it.
-	task, _ = m.Delegate("alice", "lead", "sub", "Review the migration", "Read branch db.")
+	task, _ = m.Delegate("alice", "lead", "sub", "Review the migration", "Read branch db.", TaskOpts{})
 	if msg := messages(b, "sub"); len(msg) != 1 || msg[0].Kind != broker.MsgTask || msg[0].TaskID != task.ID {
 		t.Fatalf("member got %+v", msg)
 	}
@@ -348,7 +348,7 @@ func TestRestart(t *testing.T) {
 	b, m := setup(t, st)
 	open(t, b, "alice", "lead", "sub")
 	team, _ := m.Join("alice", "sub", "", "lead", false)
-	task, _ := m.Delegate("alice", "lead", "", "Keep me", "open")
+	task, _ := m.Delegate("alice", "lead", "", "Keep me", "open", TaskOpts{})
 	old := Task{ID: "k_old", TeamID: team.ID, Status: TaskDone, Updated: time.Now().Add(-8 * 24 * time.Hour)}
 	st.tasks[old.ID] = old
 
