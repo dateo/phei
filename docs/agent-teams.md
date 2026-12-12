@@ -109,6 +109,15 @@ of kind `result`.
   `POST /api/teams/tasks/{id}/budget`; the worker is told to go on. A stopped
   task stays stopped until then. The task carries `budget`, `budgetUsed` and
   `budgetState` (`warned`, `stopped`).
+- **Circuit breakers**, with or without a budget: the usage report also says
+  how often the task's sessions' context was compacted (`compactions`) and
+  which command failed most often (`failing`: `command`, `count`). The task
+  stops at 3 compactions or 4 failures of one command, the same way as at its
+  budget: `stop: true`, a note to the delegator, and a question to the human
+  (let it go on, cancel, or leave it to the leader). The task's `breaker`
+  says why. The leader lets it go on with `team_task resume` (`task_id`);
+  the breakers then allow as many again. A task also over its budget needs
+  its budget raised first.
 
 Tasks finished more than a week ago are dropped when phei starts.
 
