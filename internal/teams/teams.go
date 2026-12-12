@@ -140,10 +140,15 @@ type Task struct {
 	// Tier is the model tier the spawned session runs on (SpawnTiers; empty
 	// is the agent's default), EscalatedFrom the failed task this one tries
 	// again one tier up.
-	Tier          string    `json:"tier,omitempty"`
-	EscalatedFrom string    `json:"escalatedFrom,omitempty"`
-	Created       time.Time `json:"created"`
-	Updated       time.Time `json:"updated"`
+	Tier          string `json:"tier,omitempty"`
+	EscalatedFrom string `json:"escalatedFrom,omitempty"`
+	// Spec and Report are the structured handoff (handoff.go): what the task
+	// asks for and what its worker reported. Instructions and Result also
+	// hold their text.
+	Spec    *TaskSpec   `json:"spec,omitempty"`
+	Report  *TaskReport `json:"report,omitempty"`
+	Created time.Time   `json:"created"`
+	Updated time.Time   `json:"updated"`
 }
 
 // Info is what phei knows about an agent session beyond the broker: where
@@ -795,10 +800,15 @@ func (m *Manager) Message(sid, to, kind, text string) (broker.Message, error) {
 }
 
 // Delegate hands a task to a team member (to) or to whoever is free.
-func (m *Manager) Delegate(principal, sid, to, title, instructions string) (Task, error) {
+func (m *Manager) Delegate(principal, sid, to, title, instructions string, spec *TaskSpec) (Task, error) {
 	title, instructions = strings.TrimSpace(title), strings.TrimSpace(instructions)
+	spec, err := spec.clean()
+	if err != nil {
+		return Task{}, err
+	}
+	instructions = instructionsWith(instructions, spec)
 	if title == "" || instructions == "" {
-		return Task{}, fmt.Errorf("%w: a task needs a title and instructions", ErrInvalid)
+		return Task{}, fmt.Errorf("%w: a task needs a title and instructions or a spec", ErrInvalid)
 	}
 	t, ok := m.TeamOf(sid)
 	if !ok {
@@ -810,7 +820,7 @@ func (m *Manager) Delegate(principal, sid, to, title, instructions string) (Task
 	s, _ := m.session(principal, sid)
 	now := time.Now()
 	task := &Task{ID: newID("k"), TeamID: t.ID, Principal: principal, From: sid, FromAgent: s.Agent, To: to,
-		Title: title, Instructions: instructions, Status: TaskOpen, Created: now, Updated: now}
+		Title: title, Instructions: instructions, Spec: spec, Status: TaskOpen, Created: now, Updated: now}
 	m.mu.Lock()
 	m.tasks[task.ID] = task
 	m.saveTask(task)
@@ -823,7 +833,8 @@ func (m *Manager) Delegate(principal, sid, to, title, instructions string) (Task
 }
 
 func taskText(t Task, from string) string {
-	s := fmt.Sprintf("Task %s from %s: %s\n\n%s\n\nTake it with team_task (action take), and report with action done or failed and a result.",
+	s := fmt.Sprintf("Task %s from %s: %s\n\n%s\n\nTake it with team_task (action take), and report with action done or failed and a report "+
+		"(summary, branch, commit, changed, verified: the check you ran, evidence, open_questions).",
 		t.ID, from, t.Title, t.Instructions)
 	if t.Note != "" {
 		s += "\n\nNote: " + t.Note
@@ -883,12 +894,20 @@ func (m *Manager) LinkRun(taskID, runID string) {
 
 // Complete reports a task's outcome and tells whoever delegated it. A
 // failure of an agent that hit its usage limit offers the task again.
-func (m *Manager) Complete(sid, id string, ok bool, result string) (Task, error) {
+func (m *Manager) Complete(sid, id string, ok bool, result string, report *TaskReport) (Task, error) {
 	m.mu.Lock()
 	t, found := m.tasks[id]
 	if !found || t.Assignee != sid || t.Status != TaskAssigned {
 		m.mu.Unlock()
 		return Task{}, fmt.Errorf("%w: task %s isn't assigned to you", ErrNotFound, id)
+	}
+	report, err := report.clean(ok, t.Spec)
+	if err != nil {
+		m.mu.Unlock()
+		return Task{}, err
+	}
+	if report != nil {
+		result = strings.TrimSpace(strings.TrimSpace(result) + "\n\n" + report.Text())
 	}
 	in := m.info[sid]
 	limited := !ok && in != nil && in.State == StateLimited && t.SpawnAgent == ""
@@ -898,7 +917,7 @@ func (m *Manager) Complete(sid, id string, ok bool, result string) (Task, error)
 		return m.Task(id), nil
 	}
 	m.mu.Lock()
-	t.Status, t.Result, t.Updated = TaskFailed, strings.TrimSpace(result), time.Now()
+	t.Status, t.Result, t.Report, t.Updated = TaskFailed, strings.TrimSpace(result), report, time.Now()
 	if ok {
 		t.Status = TaskDone
 	}

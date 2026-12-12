@@ -52,7 +52,7 @@ func TestWorker(t *testing.T) {
 	if _, err := tm.Create("alice", "lead", "shop"); err != nil {
 		t.Fatal(err)
 	}
-	task, err := tm.Delegate("alice", "lead", "", "Add an index", "users.email")
+	task, err := tm.Delegate("alice", "lead", "", "Add an index", "users.email", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
