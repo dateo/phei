@@ -224,7 +224,8 @@ team** (`$PHEI_TEAM` holding the team's id) or you add it.
 ### The leader starts sessions
 
 The leader of a standing team can start an **interactive session** on one of
-the team's agents with `team_spawn` (`agent`, `title`, `instructions`): on
+the team's agents with `team_spawn` (`agent`, `title`, `instructions`, and
+optionally `tier` and `escalated_from`): on
 another Claude account, if that agent has its own login. phei makes a task of
 it and asks the **spawner** (below) to start the session, in a new git worktree
 of the leader's repository on a branch of its own; the leader merges. The
@@ -258,6 +259,14 @@ Its result reaches the leader as a `from_agents` message of kind `result`.
 - A session started with `$PHEI_TASK` **never takes the lead** through the
   leader agent, even on the leader's own agent and after its task ended.
 - Set `PATCH /api/teams/{team}` `{"spawn": {"mode": "free", "max": 5}}`.
+- **A model tier.** `tier` is `small`, `default` (the same as leaving it out)
+  or `large`: the cheapest models that do the task reliably. `small` suits
+  mechanical work (renames, lint and format fixes, docs, sweeps), `large`
+  architecture, reviews and risky or cross-repository changes. The spawner
+  decides which model and effort a tier means. When a spawned task failed, the
+  leader can try it again one tier up and name it in `escalated_from` (a failed
+  task of the same team); the task keeps `tier` and `escalatedFrom`, so the
+  escalation rate can be measured. The approval question names the tier.
 
 **The spawner** is the service that starts sessions; phei only asks it:
 
@@ -267,10 +276,10 @@ spawner:
   token_env: PHEI_SPAWN_TOKEN   # sent as bearer
 ```
 
-phei POSTs `{"agent", "team", "task", "prompt", "root", "title"}`: start a session of
+phei POSTs `{"agent", "team", "task", "prompt", "root", "title", "tier"}`: start a session of
 `agent` with `$PHEI_TEAM=team` and `$PHEI_TASK=task`, in a new worktree of the
 repository at `root`, with `prompt` as its first message, named `title` (the
-task's title). Any 2xx means
+task's title), on the models of `tier` (left out: the agent's default). Any 2xx means
 started. Without a spawner, `team_spawn` answers that this phei cannot start
 sessions. Give the token to phei and the spawner only, not to agents.
 

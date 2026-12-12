@@ -135,10 +135,15 @@ type Task struct {
 	Note         string `json:"note,omitempty"` // why it was offered again
 	// SpawnAgent is the agent a session was started on for this task, by
 	// the team leader (spawn.go); Root the leader's git root it works from.
-	SpawnAgent string    `json:"spawnAgent,omitempty"`
-	Root       string    `json:"root,omitempty"`
-	Created    time.Time `json:"created"`
-	Updated    time.Time `json:"updated"`
+	SpawnAgent string `json:"spawnAgent,omitempty"`
+	Root       string `json:"root,omitempty"`
+	// Tier is the model tier the spawned session runs on (SpawnTiers; empty
+	// is the agent's default), EscalatedFrom the failed task this one tries
+	// again one tier up.
+	Tier          string    `json:"tier,omitempty"`
+	EscalatedFrom string    `json:"escalatedFrom,omitempty"`
+	Created       time.Time `json:"created"`
+	Updated       time.Time `json:"updated"`
 }
 
 // Info is what phei knows about an agent session beyond the broker: where

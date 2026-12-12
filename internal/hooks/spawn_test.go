@@ -53,7 +53,7 @@ func spawnSetup(t *testing.T) *spawnFixture {
 // spawn has the leader spawn a session of agent and waits until it is started.
 func (f *spawnFixture) spawn(agent string) teams.Task {
 	f.t.Helper()
-	task, err := f.tm.Spawn("alice", "lead", agent, "Fix the tests", "Make go test pass.")
+	task, err := f.tm.Spawn("alice", "lead", agent, "Fix the tests", "Make go test pass.", teams.SpawnOpts{})
 	if err != nil {
 		f.t.Fatal(err)
 	}

@@ -58,6 +58,25 @@ func (p SpawnPolicy) check() error {
 	return nil
 }
 
+// Model tiers a spawned session can run on. The stack maps each to a model and
+// effort; the leader picks the cheapest that can do the task reliably and tries
+// a failed task again one tier up.
+const (
+	TierSmall   = "small"
+	TierDefault = "default"
+	TierLarge   = "large"
+)
+
+// SpawnTiers in ascending order.
+var SpawnTiers = []string{TierSmall, TierDefault, TierLarge}
+
+// SpawnOpts are Spawn's optional choices: the tier (empty: the agent's
+// default) and the failed task of the same team the new one tries again.
+type SpawnOpts struct {
+	Tier          string
+	EscalatedFrom string
+}
+
 // SpawnRequest asks the spawner to start a session of Agent for team Team
 // working on task Task, with Prompt as its first message, in a new git
 // worktree of Root.
@@ -69,6 +88,8 @@ type SpawnRequest struct {
 	Root   string `json:"root"`
 	// Title is the task's title: the stack names the session after it.
 	Title string `json:"title,omitempty"`
+	// Tier is the model tier to start the session on; empty is the agent's default.
+	Tier string `json:"tier,omitempty"`
 }
 
 // SpawnFunc starts the session; an error means it was not started.
@@ -119,10 +140,16 @@ func unfinishedSpawn(t *Task) bool {
 // a new task. It returns at once; the human's approval (SpawnAsk) and the
 // start happen in the background, and a failure reaches the leader as the
 // task's result.
-func (m *Manager) Spawn(principal, sid, agent, title, instructions string) (Task, error) {
+func (m *Manager) Spawn(principal, sid, agent, title, instructions string, opts SpawnOpts) (Task, error) {
 	title, instructions, agent = strings.TrimSpace(title), strings.TrimSpace(instructions), strings.TrimSpace(agent)
 	if title == "" || instructions == "" {
 		return Task{}, fmt.Errorf("%w: a task needs a title and instructions", ErrInvalid)
+	}
+	if opts.Tier == TierDefault {
+		opts.Tier = ""
+	}
+	if opts.Tier != "" && !slices.Contains(SpawnTiers, opts.Tier) {
+		return Task{}, fmt.Errorf("%w: tier is one of %s", ErrInvalid, strings.Join(SpawnTiers, ", "))
 	}
 	if m.Spawner == nil {
 		return Task{}, fmt.Errorf("%w: this phei cannot start sessions (no spawner configured)", ErrInvalid)
@@ -138,12 +165,19 @@ func (m *Manager) Spawn(principal, sid, agent, title, instructions string) (Task
 	if root == "" {
 		return Task{}, fmt.Errorf("%w: the spawned session works in a git worktree of your repository; start the leader in a repository", ErrInvalid)
 	}
+	if opts.EscalatedFrom != "" {
+		from := m.Task(opts.EscalatedFrom)
+		if from.ID == "" || from.TeamID != t.ID || from.Status != TaskFailed {
+			return Task{}, fmt.Errorf("%w: escalated_from must be a failed task of team %s", ErrInvalid, t.Name)
+		}
+	}
 	policy := t.Spawn.withDefaults()
 	m.failVanished(t.ID)
 	s, _ := m.session(principal, sid)
 	now := time.Now()
 	task := &Task{ID: newID("k"), TeamID: t.ID, Principal: principal, From: sid, FromAgent: s.Agent,
-		Title: title, Instructions: instructions, Status: TaskSpawning, SpawnAgent: agent, Root: root, Created: now, Updated: now}
+		Title: title, Instructions: instructions, Status: TaskSpawning, SpawnAgent: agent, Root: root,
+		Tier: opts.Tier, EscalatedFrom: opts.EscalatedFrom, Created: now, Updated: now}
 	if policy.Mode == SpawnAsk {
 		task.Status = TaskApproval
 	}
@@ -181,8 +215,8 @@ func (m *Manager) askSpawn(t Team, task Task) error {
 		return err
 	}
 	q, err := m.b.Ask(context.Background(), sys, broker.AskRequest{
-		Prompt: fmt.Sprintf("%s (leader of team %s) wants to start a session on %s: %s\n\n%s\n\nAllow?",
-			m.Label(task.From), t.Name, task.SpawnAgent, task.Title, task.Instructions),
+		Prompt: fmt.Sprintf("%s (leader of team %s) wants to start a session on %s%s: %s\n\n%s\n\nAllow?",
+			m.Label(task.From), t.Name, task.SpawnAgent, tierNote(task.Tier), task.Title, task.Instructions),
 		Kind: driver.KindConfirm, Timeout: m.SpawnWait,
 	})
 	if err != nil {
@@ -208,6 +242,14 @@ func (m *Manager) askSpawn(t Team, task Task) error {
 	return nil
 }
 
+// tierNote names a tier in the approval question: " (large models)".
+func tierNote(tier string) string {
+	if tier == "" {
+		return ""
+	}
+	return " (" + tier + " models)"
+}
+
 // startSpawn has the spawner start the session of a spawning task.
 func (m *Manager) startSpawn(id string) {
 	m.mu.Lock()
@@ -225,7 +267,7 @@ func (m *Manager) startSpawn(id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	err := m.Spawner(ctx, SpawnRequest{Agent: task.SpawnAgent, Team: task.TeamID, Task: task.ID, Prompt: spawnPrompt(task, m.Label(task.From)), Root: task.Root,
-		Title: task.Title})
+		Title: task.Title, Tier: task.Tier})
 	if err != nil {
 		m.failSpawn(id, "the session could not be started: "+err.Error())
 		return
