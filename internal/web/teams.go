@@ -285,21 +285,20 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request, p string) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// taskUsage records the tokens a task's sessions used, {used}, as counted by
-// whoever runs them (marathon's broker): {task, stop}. stop says the task is
-// over its budget and its sessions should be interrupted.
+// taskUsage records what a task's sessions did, {used, compactions,
+// failing}, as counted by whoever runs them (marathon's broker): {task,
+// stop}. stop says the task is over its budget or a circuit breaker stopped
+// it, and its sessions should be interrupted.
 func (s *Server) taskUsage(w http.ResponseWriter, r *http.Request, p string) {
 	if s.noTeams(w) {
 		return
 	}
-	var in struct {
-		Used int64 `json:"used"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&in); err != nil {
-		writeErr(w, http.StatusBadRequest, "send {\"used\"}")
+	var in teams.Usage
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "send {\"used\", \"compactions\", \"failing\": {\"command\", \"count\"}}")
 		return
 	}
-	t, stop, err := s.teams.ReportUsage(p, r.PathValue("id"), in.Used)
+	t, stop, err := s.teams.ReportUsage(p, r.PathValue("id"), in)
 	if err != nil {
 		writeBrokerErr(w, err)
 		return

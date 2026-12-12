@@ -53,7 +53,8 @@ func (s *Server) addTeamTools(srv *mcp.Server) {
 			"check you ran, evidence: its output, open_questions). " +
 			"action cancel: as leader, cancel a task you started with team_spawn (task_id), freeing its place. " +
 			"Give a task a token budget (delegate, team_spawn: budget) when it could run away: at 80 % you are warned, at 100 % " +
-			"its session is stopped and the human asked; action budget (task_id, budget) raises it and lets the task go on.",
+			"its session is stopped and the human asked; action budget (task_id, budget) raises it and lets the task go on. A task also stops when its sessions' context was " +
+			"compacted 3 times or one command failed 4 times: split it, cancel it, or let it go on with action resume (task_id).",
 	}, s.teamTask)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "team_spawn",
@@ -190,7 +191,7 @@ func (s *Server) teamMessage(ctx context.Context, req *mcp.CallToolRequest, in T
 }
 
 type TeamTaskIn struct {
-	Action       string    `json:"action" jsonschema:"delegate, take, done, failed or budget"`
+	Action       string    `json:"action" jsonschema:"delegate, take, done, failed, budget or resume"`
 	Title        string    `json:"title,omitempty" jsonschema:"delegate: one line"`
 	Instructions string    `json:"instructions,omitempty" jsonschema:"delegate: everything the other agent needs: the goal, where (repository, branch), what is done, what to watch"`
 	To           string    `json:"to,omitempty" jsonschema:"delegate: a member's session id; empty for whoever is free"`
@@ -260,11 +261,14 @@ func (s *Server) teamTask(ctx context.Context, req *mcp.CallToolRequest, in Team
 	case "done", "failed":
 		t, err = s.teams.Complete(sid, in.TaskID, in.Action == "done", in.Result, in.Report.report())
 		note = "Reported to whoever delegated it."
+	case "resume":
+		t, err = s.teams.Resume(p, sid, in.TaskID)
+		note = "Resumed. Its worker is told to go on."
 	case "budget":
 		t, err = s.teams.SetBudget(p, sid, in.TaskID, in.Budget)
 		note = "Budget set. A task stopped at its budget goes on; its worker is told."
 	default:
-		err = fmt.Errorf("%w: action is delegate, take, done, failed or budget", broker.ErrInvalid)
+		err = fmt.Errorf("%w: action is delegate, take, done, failed, budget or resume", broker.ErrInvalid)
 	}
 	if err != nil {
 		return nil, TaskOut{}, err
