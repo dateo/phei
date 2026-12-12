@@ -4,7 +4,7 @@ title: "Mail"
 description: "The mail plugin: questions and runs by e-mail over SMTP, answers by reply through IMAP, how replies are matched and how to set it up."
 tags: [channel, mail, smtp, imap, plugin]
 status: stable
-timestamp: "2026-11-27T19:18:37Z"
+timestamp: "2026-12-11T17:00:00Z"
 generated: {by: "human:czeumer", at: "2026-11-27T19:18:37Z"}
 sources:
   - drivers/mail/driver.go
@@ -52,8 +52,11 @@ So is an attempt to answer some other question with the tag.
 
 The sender's address in a mail is easy to forge, though. The tag means a forger must also have
 seen the question mail. To close that gap too, let the receiving mail server vouch for the
-sender: with `trusted_authserv_id` set, phei only takes replies that carry an
-`Authentication-Results` header from that server saying `dmarc=pass`.
+sender: with `trusted_authserv_id` set, phei only takes a reply when its topmost
+`Authentication-Results` header (the one your server added on receipt) is from that server and
+says `dmarc=pass` with `header.from=` the domain of the reply's `From`. Headers further down are
+ignored: the sender can write anything there. Without `trusted_authserv_id`, phei logs a warning
+at startup and takes replies on their `From` address and tag alone.
 
 Mail is not end-to-end encrypted, so the channel does not count as **secure**. A question an
 agent marks sensitive is sent as a link only, without its text, and replies to it are not read.

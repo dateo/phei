@@ -24,10 +24,15 @@ import (
 
 // SessionRecord is how a session was started.
 type SessionRecord struct {
-	ID      string          `json:"id"`
-	User    string          `json:"user"`
-	Params  json.RawMessage `json:"params"` // the client's initialize params
-	Created time.Time       `json:"created"`
+	ID   string `json:"id"`
+	User string `json:"user"`
+	// Credential is the credential of the token that started the session
+	// (broker.WithCredential): only that token revives it, not another
+	// token of the same user. Records from before it existed have none and
+	// are not revived.
+	Credential string          `json:"credential,omitempty"`
+	Params     json.RawMessage `json:"params"` // the client's initialize params
+	Created    time.Time       `json:"created"`
 }
 
 // SessionStore keeps session records across restarts.
@@ -72,14 +77,15 @@ func (s *Server) Revive(next http.Handler, store SessionStore) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		user := ""
+		user, cred := "", ""
 		if ti := auth.TokenInfoFromContext(r.Context()); ti != nil {
 			user = ti.UserID
+			cred, _ = ti.Extra["credential"].(string)
 		}
 		id := r.Header.Get(sessionHeader)
 		switch {
 		case id == "" && r.Method == http.MethodPost:
-			s.serveNew(w, r, next, store, user)
+			s.serveNew(w, r, next, store, user, cred)
 			return
 		case id != "" && r.Method == http.MethodDelete:
 			next.ServeHTTP(w, r)
@@ -101,7 +107,7 @@ func (s *Server) Revive(next http.Handler, store SessionStore) http.Handler {
 			return
 		}
 		rec, ok, err := store.GetSession(id)
-		if err != nil || !ok || rec.User != user {
+		if err != nil || !ok || rec.User != user || rec.Credential != cred {
 			first.release()
 			return
 		}
@@ -116,7 +122,7 @@ func (s *Server) Revive(next http.Handler, store SessionStore) http.Handler {
 
 // serveNew serves a request that starts a session and records how it did.
 // New sessions take turns, so a revival's id goes to the revival.
-func (s *Server) serveNew(w http.ResponseWriter, r *http.Request, next http.Handler, store SessionStore, user string) {
+func (s *Server) serveNew(w http.ResponseWriter, r *http.Request, next http.Handler, store SessionStore, user, cred string) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxReplayBytes+1))
 	if err != nil || len(body) > maxReplayBytes {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
@@ -132,7 +138,7 @@ func (s *Server) serveNew(w http.ResponseWriter, r *http.Request, next http.Hand
 	next.ServeHTTP(rw, withBody(r, body))
 	s.newMu.Unlock()
 	if id := rw.Header().Get(sessionHeader); msg.Method == "initialize" && id != "" && rw.status < 300 {
-		_ = store.PutSession(SessionRecord{ID: id, User: user, Params: msg.Params, Created: time.Now()})
+		_ = store.PutSession(SessionRecord{ID: id, User: user, Credential: cred, Params: msg.Params, Created: time.Now()})
 	}
 }
 

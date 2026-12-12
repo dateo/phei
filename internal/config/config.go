@@ -30,6 +30,9 @@ type Config struct {
 	// Secret signs answer links and inbox cookies. Empty generates one per
 	// start, so links do not survive a restart.
 	Secret string `yaml:"secret"`
+	// SecretEnv names an environment variable holding the secret instead,
+	// so the file need not hold it. Not together with secret.
+	SecretEnv string `yaml:"secret_env"`
 	// PluginDir holds phei-driver-<name> binaries; it is watched for changes.
 	PluginDir string `yaml:"plugin_dir"`
 	// PluginKeys are the minisign public keys plugins must be signed with,
@@ -72,6 +75,12 @@ type OIDC struct {
 	// Claim is the ID token claim that identifies the user, matched
 	// against users[].oidc (default: email).
 	Claim string `yaml:"claim"`
+	// RequireVerifiedEmail, with claim email, takes a login only when the
+	// ID token says email_verified: true. Without it, a token that lacks
+	// the claim counts as verified (Entra ID never sends it); one with
+	// email_verified: false never does. Set it for providers that send the
+	// claim (Google, Keycloak).
+	RequireVerifiedEmail bool `yaml:"require_verified_email"`
 	// Name labels the login button.
 	Name string `yaml:"name"`
 }
@@ -96,11 +105,12 @@ type User struct {
 	// (`phei token` makes one). Users can also make their own in the web
 	// inbox.
 	TokenSHA256 []string `yaml:"token_sha256"`
-	// AdminSHA256 are hashes of tokens that may also change the user's
-	// teams (create, edit, delete, add or remove sessions, choose leaders),
-	// e.g. the token of a UI that acts for the user. Once set, the tokens in
-	// token_sha256 (agents') may only read teams; without it, every token
-	// of the user may change them.
+	// AdminSHA256 are hashes of the tokens that act as the user, not as one
+	// of their agents, e.g. the token of a UI that acts for the user. Once
+	// set, only these (and a login with one of them, or OIDC) may read the
+	// inbox, answer questions, send messages to sessions, manage tokens and
+	// change teams; the tokens in token_sha256 (agents') may only read teams.
+	// Without it, every token of the user counts as the user.
 	AdminSHA256 []string `yaml:"admin_sha256"`
 	// OIDC is the user's value of oidc.claim (e.g. their mail address);
 	// empty means their id.
@@ -201,6 +211,14 @@ func LoopbackOnly(listen string) bool {
 }
 
 func (c *Config) normalize() error {
+	if c.SecretEnv != "" {
+		if c.Secret != "" {
+			return fmt.Errorf("secret and secret_env: set only one")
+		}
+		if c.Secret = os.Getenv(c.SecretEnv); c.Secret == "" {
+			return fmt.Errorf("secret_env: $%s is empty or not set", c.SecretEnv)
+		}
+	}
 	if c.Listen == "" {
 		c.Listen = DefaultListen
 	}
@@ -233,6 +251,9 @@ func (c *Config) normalize() error {
 		}
 		if o.Claim == "" {
 			o.Claim = "email"
+		}
+		if o.RequireVerifiedEmail && o.Claim != "email" {
+			return fmt.Errorf("oidc: require_verified_email needs claim: email")
 		}
 		if o.Name == "" {
 			o.Name = "single sign-on"

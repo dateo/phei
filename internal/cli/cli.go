@@ -394,6 +394,12 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user, listen string)
 			log.Warn("phei is reachable from the network over plain HTTP: tokens and answers cross it unencrypted. " +
 				"Put a TLS proxy in front and set public_url to it, or listen on 127.0.0.1 only.")
 		}
+		for _, u := range cfg.Users {
+			if len(u.AdminSHA256) == 0 {
+				log.Warn("user has no admin_sha256: every token of theirs counts as them, so any of their agents can answer "+
+					"questions and send prompts in their name; set admin_sha256 to the token of the inbox or UI they use", "user", u.ID)
+			}
+		}
 		errc <- srv.ListenAndServe()
 	}()
 	defer func() {

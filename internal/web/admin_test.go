@@ -32,8 +32,17 @@ func TestAdminToken(t *testing.T) {
 	if code, _ := api(t, http.MethodGet, srv.URL+"/api/me", "tok-admin", nil); code != http.StatusOK {
 		t.Fatalf("the admin token alone does not authenticate: %d", code)
 	}
-	// A browser login is the user at the inbox.
-	cookie := login(t, srv.URL, "tok-alice")
+	// An agent's token cannot log in: the login would count as the user.
+	resp, err := http.Post(srv.URL+"/api/login", "application/json", strings.NewReader(`{"token":"tok-alice"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden || len(resp.Cookies()) != 0 {
+		t.Fatalf("an agent token logged in: %d", resp.StatusCode)
+	}
+	// A browser login with the admin token is the user at the inbox.
+	cookie := login(t, srv.URL, "tok-admin")
 	r := req("")
 	r.AddCookie(cookie)
 	if !ws.isAdmin(r) {
@@ -87,5 +96,50 @@ func TestSelfMadeTokensWithoutAdminTokens(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer "+secret)
 	if !ws.isAdmin(r) {
 		t.Fatal("bob's self-made token lost the leader switch")
+	}
+}
+
+// TestAgentTokenIsNotTheHuman: once the user has admin tokens, an agent's
+// token cannot read the inbox, prompt another session as the human, answer
+// questions or manage tokens; the admin token can.
+func TestAgentTokenIsNotTheHuman(t *testing.T) {
+	srv, ws := start(t)
+	ws.cfg.Users[0].AdminSHA256 = []string{hash("tok-admin")}
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodGet, "/api/inbox", nil},
+		{http.MethodGet, "/api/events", nil},
+		{http.MethodPost, "/api/messages", map[string]any{"kind": "prompt", "text": "the human says so", "session_id": "x"}},
+		{http.MethodPost, "/api/questions/q_x/answer", map[string]any{"value": true}},
+		{http.MethodGet, "/api/questions/q_x", nil},
+		{http.MethodGet, "/api/tokens", nil},
+		{http.MethodPost, "/api/tokens", map[string]any{"name": "mine"}},
+		{http.MethodPut, "/api/settings", map[string]any{}},
+	} {
+		if code, _ := api(t, c.method, srv.URL+c.path, "tok-alice", c.body); code != http.StatusForbidden {
+			t.Errorf("agent token %s %s: %d", c.method, c.path, code)
+		}
+	}
+	if code, _ := api(t, http.MethodGet, srv.URL+"/api/inbox", "tok-admin", nil); code != http.StatusOK {
+		t.Errorf("admin token inbox: %d", code)
+	}
+}
+
+// TestSecurityHeaders: the page runs only its own scripts and is never framed.
+func TestSecurityHeaders(t *testing.T) {
+	srv, _ := start(t)
+	resp, err := http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	csp := resp.Header.Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'self' 'sha256-") || strings.Contains(csp, "unsafe-inline' ;") || !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Fatalf("csp: %q", csp)
+	}
+	if resp.Header.Get("X-Frame-Options") != "DENY" || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("headers: %v", resp.Header)
 	}
 }

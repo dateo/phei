@@ -10,6 +10,9 @@ public_url: https://phei.example.org
 # Signs answer links and inbox logins. Leave empty to get a random one per
 # start (links then die with the process).
 secret: change-me
+# Or read it from an environment variable, so this file need not hold it
+# (not together with secret):
+# secret_env: PHEI_SECRET
 # phei-driver-<name> binaries; watched and hot-reloaded. Only plugins with a
 # section under drivers: start (`name: {}` runs one on its defaults).
 # Relative paths are relative to this file.
@@ -43,6 +46,10 @@ defaults:
 #   client_id: 00000000-0000-0000-0000-000000000000
 #   client_secret_env: PHEI_OIDC_SECRET
 #   claim: email          # the ID token claim matched against users[].oidc
+#   # Only logins whose ID token says email_verified: true (claim email).
+#   # Recommended for providers that send it (Google, Keycloak); Entra ID
+#   # does not, so leave it off there.
+#   require_verified_email: true
 #   name: Microsoft       # "Log in with Microsoft"
 
 users:
@@ -55,14 +62,16 @@ users:
     # on the web inbox's Tokens page.
     token_sha256:
       - 0000000000000000000000000000000000000000000000000000000000000000
-    # Optional: tokens that may also change alice's teams (create, edit,
-    # delete, add or remove sessions, choose leaders), e.g. a UI acting for
-    # her. Once set, the tokens above (her agents') may only read teams.
+    # Recommended: the tokens that act as alice herself, e.g. a UI acting for
+    # her or the token she logs in to the inbox with. Once set, the tokens
+    # above (her agents') can no longer answer questions, read the inbox,
+    # send prompts to sessions or change teams (create, edit, delete, add or
+    # remove sessions, choose leaders). Without it, any of her agents can act
+    # as her.
     # admin_sha256:
     #   - 0000000000000000000000000000000000000000000000000000000000000000
     # Who alice is on each channel. Answers are only taken from these.
     addresses:
-      echo: alice@echo
       # teams: 29:1a2b...
       # mail: alice@example.com
     # Where alice hears from her agents. A route without events gets
@@ -70,8 +79,6 @@ users:
     # or routes that list it. `after` escalates questions still open by then.
     routes:
       - driver: inbox
-      - driver: echo
-        events: [ask, end:failure]
       # - driver: teams
       #   events: [ask, end]
       #   after: 15m
@@ -83,8 +90,6 @@ users:
       #   after: 1h
 
 drivers:
-  echo:
-    prefix: "[phei] "
   # Teams and Outlook, see docs/microsoft.md. Users need
   # addresses.teams (Entra object id) and addresses.outlook (mailbox).
   # Slack, see docs/slack.md. Users need addresses.slack (their member id).

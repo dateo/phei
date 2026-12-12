@@ -38,9 +38,17 @@ func (Log) Describe(context.Context) (driver.Info, error) {
 	return driver.Info{Name: "log", Capabilities: driver.Capabilities{EditInPlace: true}}, nil
 }
 
+// redacted stands in the log for what a sensitive question must not show:
+// its text, and its answer link, with which anyone could answer it.
+const redacted = "[sensitive]"
+
 func (l Log) Deliver(_ context.Context, d driver.Delivery) (string, error) {
+	text, link := d.Text, d.AnswerURL
+	if d.Sensitive {
+		text, link = redacted, redacted
+	}
 	l.Logger.Info("deliver", "event", d.Event, "to", d.Recipient, "session", d.Session.ID,
-		"agent", d.Session.Agent, "title", d.Title, "text", d.Text, "kind", d.Kind, "answer_url", d.AnswerURL)
+		"agent", d.Session.Agent, "title", d.Title, "text", text, "kind", d.Kind, "answer_url", link)
 	if d.QuestionID != "" {
 		return d.QuestionID, nil
 	}
@@ -48,7 +56,11 @@ func (l Log) Deliver(_ context.Context, d driver.Delivery) (string, error) {
 }
 
 func (l Log) Update(_ context.Context, ref string, d driver.Delivery) error {
-	l.Logger.Info("update", "ref", ref, "event", d.Event, "percent", d.Percent, "text", d.Text, "status", d.Status)
+	text := d.Text
+	if d.Sensitive {
+		text = redacted
+	}
+	l.Logger.Info("update", "ref", ref, "event", d.Event, "percent", d.Percent, "text", text, "status", d.Status)
 	return nil
 }
 

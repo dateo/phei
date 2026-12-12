@@ -113,7 +113,7 @@ func TestTeamOverMCP(t *testing.T) {
 	if code != http.StatusOK || next["id"] != task["id"] {
 		t.Fatalf("next: %d %v", code, next)
 	}
-	if code, _ := api(t, http.MethodPost, srv.URL+"/api/teams/workers/w-bob-box1/next", "tok-alice", nil); code != http.StatusNotFound {
+	if code, _ := api(t, http.MethodPost, srv.URL+"/api/teams/workers/w-box1@bob/next", "tok-alice", nil); code != http.StatusNotFound {
 		t.Fatalf("someone else's worker: %d", code)
 	}
 	code, done := api(t, http.MethodPost, srv.URL+"/api/teams/tasks/"+task["id"].(string)+"/complete", "tok-alice",
@@ -414,4 +414,50 @@ func callTool(t *testing.T, cs *mcp.ClientSession, tool string, args map[string]
 	var out map[string]any
 	_ = json.Unmarshal(b, &out)
 	return out
+}
+
+// TestHookSessionKeepsItsToken: a hook session belongs to the token that
+// opened it; another token of the same user cannot claim its process or end
+// it (it would then act as that session, e.g. its team's leader).
+func TestHookSessionKeepsItsToken(t *testing.T) {
+	srv, tm := startTeamsManager(t, []string{hash("tok-other")})
+	hook := func(token, event, proc string) int {
+		code, _ := api(t, http.MethodPost, srv.URL+"/api/hooks/claude-code", token, map[string]any{
+			"session_id": "s1", "hook_event_name": event, "cwd": "/src/shop",
+			"phei": map[string]any{"agent": "claude-1", "proc": proc}})
+		return code
+	}
+	if code := hook("tok-alice", "SessionStart", "box:1"); code != http.StatusOK {
+		t.Fatalf("open: %d", code)
+	}
+	if code := hook("tok-other", "PostToolUse", "evil:1"); code != http.StatusForbidden {
+		t.Fatalf("another token claimed the session: %d", code)
+	}
+	if hs := tm.SessionOfProc("alice", "evil:1", "claude-1"); hs != "" {
+		t.Fatalf("the session moved to the other token's process: %q", hs)
+	}
+	if code := hook("tok-other", "SessionEnd", ""); code != http.StatusForbidden {
+		t.Fatalf("another token ended the session: %d", code)
+	}
+	if code := hook("tok-alice", "SessionEnd", ""); code != http.StatusOK {
+		t.Fatalf("own token: %d", code)
+	}
+}
+
+// Worker session ids name one user and worker: user a's worker b-x and user
+// a-b's worker x are not the same session, and neither user owns the
+// other's.
+func TestWorkerSessionsOfUsersDoNotCollide(t *testing.T) {
+	ax, abx := workerSession("a", "b-x"), workerSession("a-b", "x")
+	if ax == abx {
+		t.Fatalf("both are %s", ax)
+	}
+	for _, c := range []struct {
+		sid, user string
+		want      bool
+	}{{ax, "a", true}, {ax, "a-b", false}, {abx, "a-b", true}, {abx, "a", false}, {workerSession("a@b", "x"), "a@b", true}, {"w-x@a/../b", "a", false}} {
+		if got := isWorkerOf(c.sid, c.user); got != c.want {
+			t.Errorf("isWorkerOf(%q, %q) = %v", c.sid, c.user, got)
+		}
+	}
 }

@@ -10,7 +10,22 @@
 
 ## 2026-12-11
 
+* **Update**: README: with `admin_sha256` set, only a human credential (an admin token, an inbox login with one, OIDC) reads the inbox and events, reads and answers questions, sends messages to sessions, and manages tokens and settings; agent tokens get `403`. `/api/login` takes only admin tokens from such users. Inbox logins made before this change end once. `phei serve` warns about users without `admin_sha256`.
+* **Update**: README, [Claude Code](claude-code.md): a Claude Code hook session belongs to the token that opened it; give each agent its own token.
+* **Update**: README: limits on a question's size (prompt 32 KiB, schema 64 KiB, surface 256 KiB, 50 options of 1 KiB) and on undelivered messages (100 per session); every response carries a Content-Security-Policy, `X-Frame-Options`, `nosniff` and `no-referrer`.
+* **Update**: [Agent teams](agent-teams.md): who acts as the human, and that `from_human` messages come only from the human's own credentials.
+* **Update**: [Docker](docker.md): a second token under `admin_sha256` for yourself.
+* **Update**: README: plugins get only the base variables (`PATH`, `HOME`, certificates, proxies, …) and those their config names in `*_env` keys, not phei's whole environment; drivers must take environment names from their config. Answers may name only the plugin's own channels as `Channel` and `IdentityKey`. The echo example needs `secret_env` and is no longer in `phei.example.yaml`. The `log` driver writes `[sensitive]` for sensitive questions.
+* **Update**: [Mail](mail.md): only the topmost `Authentication-Results` header counts, with `dmarc=pass` for the `From` domain; a warning without `trusted_authserv_id`.
+* **Update**: [Web Push](webpush.md): only public addresses and no redirects; `HTTPS_PROXY`/`NO_PROXY` are honoured; a browser moves to another user only with its keys; refusals carry no body.
+* **Update**: [Teams and Outlook](microsoft.md): only `msteams` and `outlook` activities of the configured tenant; links in agent text are broken.
+* **Update**: [Matrix](matrix.md): unencrypted events in encrypted rooms are ignored. [Matrix](matrix.md), [Slack](slack.md), [Rocket.Chat](rocketchat.md): a reply counts for phei's own (last) marker. [Rocket.Chat](rocketchat.md): agent links are broken; renamed usernames.
 * **Update**: Dependencies: Go 1.27.5, current Go modules and CI actions. The pages name no Go or action versions, so none changed; the [Docker](docker.md) image still builds from `golang:1.27-trixie`, which now carries Go 1.27.5.
+* **Update**: README: an MCP session belongs to the token that started it; another token of the same user gets `403`, and only that token revives it after a restart. Sessions recorded before this change are not revived once.
+* **Update**: [Rocket.Chat](rocketchat.md): an address may be `id:<user id>`, which a username change cannot take over; recommended over the username.
+* **Update**: [Agent teams](agent-teams.md): a worker's session id is `w-<name>@<user>` (was `w-<user>-<name>`, which two users could share); workers join as new members once after the update.
+* **Update**: README, `phei.example.yaml`: `oidc.require_verified_email` takes only logins whose ID token says `email_verified: true`; recommended for Google and Keycloak.
+* **Update**: README, `phei.example.yaml`, [Docker](docker.md): `secret_env` reads the secret from an environment variable instead of the file.
 
 ## 2026-12-09
 

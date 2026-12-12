@@ -47,13 +47,19 @@ answer, and calls `await_answer` later. Every question has a timeout
 (`timeout_seconds`, by default `defaults.ask_timeout`). When it runs out, phei
 either answers with the agent's `default` or reports `expired`.
 
+A question is kept and sent to every channel until it settles, so phei limits
+its size: the prompt up to 32 KiB, a form's schema up to 64 KiB, an A2UI
+surface up to 256 KiB, and at most 50 options of up to 1 KiB each. A larger
+question is refused.
+
 An answer can carry a comment: the person answering adds a few words of their
 own (`POST /api/questions/{id}/answer` with `{"value": ..., "comment": "..."}`,
 up to 2000 characters), and `ask_user`/`await_answer` return it as `comment`
 next to the `answer`. "No: DNS alone won't do, the firewall must change too"
 fits a yes/no question that way.
 
-A client can also ask on an agent's behalf, with the user's token:
+A client can also ask on an agent's behalf, with the user's token (an admin
+token once the user has [`admin_sha256`](#your-tokens-and-your-agents-tokens)):
 `POST /api/sessions/{session}/questions` takes `prompt`, `kind`, `options`,
 `schema`, `timeout_seconds`, `urgency` and a `source` naming who asks (marathon
 asks about a finished turn's open points with `"source": "turn"`). It follows
@@ -88,6 +94,8 @@ flowchart LR
   questions. Only that user can answer, and only from an address configured for
   them on the channel (an answer from an unknown Slack user is refused). A
   reconnected agent of the same user can still await an earlier question.
+  Within a user, `admin_sha256` keeps the user's agents from acting as the
+  user ([below](#your-tokens-and-your-agents-tokens)).
 - **The session is the context.** Every message says which agent and session it
   comes from, so a user with three agents running knows who is asking.
 - **The first answer wins.** A question can go out on several channels, and
@@ -145,9 +153,55 @@ users:
 Register `<public_url>/auth/callback` as the redirect URI. phei uses the
 authorization code flow with PKCE, and checks state and nonce.
 
+With `claim: email`, an ID token with `email_verified: false` never logs in.
+One without the claim does by default, since Entra ID never sends it. If your
+provider sends it (Google, Keycloak), set `require_verified_email: true` under
+`oidc`: then only `email_verified: true` logs in, and an address nobody
+verified cannot pass for a user's.
+
+### Your tokens and your agents' tokens
+
+`admin_sha256` lists the tokens that act as **you**: the one you log in to the
+web inbox with, the one `phei tui` and `phei settings` use, a UI acting for
+you. The tokens in `token_sha256`, and those made on the *Tokens* page, are
+then your agents' tokens. Only a human credential, that is an admin token, an
+inbox login with one, or an OIDC login, may:
+
+| Endpoint | Does |
+|---|---|
+| `GET /api/inbox`, `GET /api/events` | read the inbox and its live updates |
+| `GET /api/questions/{id}`, `POST /api/questions/{id}/answer` | read and answer questions, permission prompts included |
+| `POST /api/messages` | send `stop`, `status` and `prompt` to agents |
+| `GET /api/tokens`, `POST /api/tokens`, `DELETE /api/tokens/{id}` | list, make and revoke tokens |
+| `PUT /api/settings` | change settings such as the question mode |
+| `POST /api/sessions/{session}/questions`, `DELETE /api/questions/{id}` | ask for a session, withdraw a question |
+| team changes ([docs/agent-teams.md](docs/agent-teams.md#who-may-change-teams)) | make, change and delete teams, choose leaders |
+
+An agent's token gets `403` there, so an agent that a prompt injection took
+over cannot answer its peers' questions or prompt them in your name.
+`/api/login` takes only an admin token from a user who has them.
+
+Without `admin_sha256`, phei cannot tell your tokens apart: every token of the
+user counts as the user, and any of their agents can act as them. `phei serve`
+warns about every user without it. Set it whenever your agents run code or
+read content you do not fully trust.
+
+A Claude Code hook session belongs to the token that opened it: another token
+of the same user cannot send its hook events, end it or act as it over MCP.
+An MCP session belongs to its token the same way: a request with another
+token, even one of the same user, gets `403`, and only that token revives it
+after a restart. Give each agent its own token for this to keep them apart.
+
+Agents put text into the inbox, so every response of phei carries a
+Content-Security-Policy that runs only the inbox's own scripts, together with
+`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and
+`Referrer-Policy: no-referrer`. A proxy in front of phei should pass them on.
+
 ## Channels
 
-Each channel is a **driver**. The `inbox` and `log` drivers are built in.
+Each channel is a **driver**. The `inbox` and `log` drivers are built in; the
+`log` driver writes deliveries to phei's log, with `[sensitive]` in place of
+the text and answer link of a sensitive question.
 Everything else is a plugin: a `phei-driver-<name>` binary in `plugin_dir`, run
 as a [hashicorp/go-plugin](https://github.com/hashicorp/go-plugin) gRPC
 subprocess. phei starts only the plugins that have a section under `drivers:`
@@ -251,13 +305,29 @@ func main() { sdk.Serve(myDriver{}) }
 
 Build it as `phei-driver-my` into `plugin_dir`. Its section under `drivers.my`
 in the config reaches `Configure` as JSON; without one, phei does not start it. `examples/phei-driver-echo` is a
-complete, minimal example. The gRPC contract is
+complete, minimal example: it logs deliveries and takes answers on
+`/inbound/echo/answer` only with `Authorization: Bearer <secret>`, the secret
+being in the variable its `secret_env` names. Whoever has the secret can
+answer as any echo address, so it is a demo, not a channel for production, and
+`phei.example.yaml` no longer enables it. The gRPC contract is
 `proto/phei/driver/v1/driver.proto`, so drivers can be written in other
 languages too.
 
 A driver that takes callbacks **must verify them** (Teams' bearer JWT, Slack's
 signing secret, …). phei trusts the identity a driver reports, and then only if
-it matches a configured address.
+it matches a configured address. An answer may name only the plugin's own
+channels (the names in its `Describe`, or the plugin's name) as its `Channel`
+and `IdentityKey`, or leave them empty: phei drops any other with a warning, so
+a plugin cannot answer for people on another driver's channel.
+
+**Environment.** A plugin does not inherit phei's environment. It gets only
+`PATH`, `HOME`, `TMPDIR`, `TZ`, `LANG`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, the
+proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and their lower-case
+forms), and the variables its config section names in keys ending in `_env`,
+at any depth (`bot_token_env`, `smtp.password_env`, …). A driver that reads a
+secret or setting from the environment must therefore take the variable's name
+from its config, as `secret_env: PHEI_MY_SECRET`; a fixed name it reads with
+`os.Getenv` is empty.
 
 A driver can also pass on messages from people **to their agents** (see
 [Talking back to agents](#talking-back-to-agents)): an `Answer` with `Command`
@@ -314,7 +384,10 @@ phei tui          # in another terminal; reads the token from .env
 user; a new name adds a user). It also writes `PHEI_TOKEN` and `PHEI_URL` to
 the `.env` next to the config (`--no-env` skips that). When the directory is
 in a git repository, it adds `.env`, the config (it holds the `secret`) and the
-state file to the `.gitignore` there.
+state file to the `.gitignore` there. To keep the `secret` out of the file,
+put it in an environment variable and name that with `secret_env` instead
+(`secret_env: PHEI_SECRET`); phei refuses to start when both are set or the
+variable is empty.
 `phei.example.yaml` shows every option.
 
 phei listens on every interface (`listen: ":7777"`), so agents in containers and
@@ -325,8 +398,10 @@ warns about it: beyond a trusted network, put a TLS proxy in front and set
 `public_url` to it.
 
 Open `http://127.0.0.1:7777` and log in with the token, or run
-`PHEI_TOKEN=<token> ./phei tui`. Then point an agent at it, for example Claude
-Code:
+`PHEI_TOKEN=<token> ./phei tui`. Once you set
+[`admin_sha256`](#your-tokens-and-your-agents-tokens), both take one of those
+admin tokens, and your agents get tokens of their own. Then point an agent at
+it, for example Claude Code:
 
 ```sh
 claude mcp add --transport http phei http://127.0.0.1:7777/mcp \
@@ -408,7 +483,10 @@ shows whether a message was delivered or is still waiting for the agent to
 check in. A message for a run also reaches the agent if it comes back in a new
 session (after a phei restart, say) and reports on that run. The API is
 `POST /api/messages` with `kind` (`stop`, `prompt`, `status`), `text`, and a
-`run_id` or a `session_id`.
+`run_id` or a `session_id`. It takes a human credential, not an agent's token
+([above](#your-tokens-and-your-agents-tokens)), so with `admin_sha256` set a
+`from_human` message is always yours. A session holds at most 100 messages
+that its agent has not picked up yet.
 
 With the [Claude Code plugin](docs/claude-code.md), Claude doesn't have to call
 phei to hear from you: hooks hand it your messages before every tool call, turn
@@ -485,8 +563,9 @@ noticing much:
   phei initializes that session again under the same id and then serves the
   request. Runs and questions survive restarts anyway, so the agent carries on
   where it was. A session the client ended (`DELETE`) stays ended. A session
-  can be revived only by its own user's token, and records are forgotten
-  after 30 days.
+  can be revived only by the token that started it, and records are
+  forgotten after 30 days. Sessions recorded before phei bound them to their
+  token are not revived: their clients start over once.
 - **`phei tui`** starts even while phei is down, shows *reconnecting*, and
   reconnects on its own, retrying after one second at first and then less
   often, up to every 30 seconds. Once connected again, it catches up on what

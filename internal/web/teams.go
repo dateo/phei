@@ -78,8 +78,15 @@ func (s *Server) setLeader(w http.ResponseWriter, r *http.Request, p string) {
 var workerName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 // workerSession is a worker's session id: stable, so a restarted worker is
-// the same team member.
-func workerSession(principal, name string) string { return "w-" + principal + "-" + name }
+// the same team member. A worker's name has no @, so the id names one user
+// and worker: "w-x@a-b" is worker x of user a-b, "w-b-x@a" worker b-x of a.
+func workerSession(principal, name string) string { return "w-" + name + "@" + principal }
+
+// isWorkerOf says whether sid is a worker session of principal.
+func isWorkerOf(sid, principal string) bool {
+	name, user, ok := strings.Cut(strings.TrimPrefix(sid, "w-"), "@")
+	return ok && strings.HasPrefix(sid, "w-") && user == principal && workerName.MatchString(name)
+}
 
 // registerWorker puts a headless worker into a team: {name, team}.
 func (s *Server) registerWorker(w http.ResponseWriter, r *http.Request, p string) {
@@ -111,7 +118,7 @@ func (s *Server) registerWorker(w http.ResponseWriter, r *http.Request, p string
 
 // ownWorker checks the worker session is the user's, and touches it.
 func (s *Server) ownWorker(w http.ResponseWriter, p, sid string) bool {
-	if !strings.HasPrefix(sid, "w-"+p+"-") {
+	if !isWorkerOf(sid, p) {
 		writeErr(w, http.StatusNotFound, "no such worker")
 		return false
 	}

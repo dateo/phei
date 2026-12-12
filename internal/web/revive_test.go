@@ -30,7 +30,7 @@ func instance(t *testing.T, st *store.Bolt, revive bool) http.Handler {
 	t.Helper()
 	cfg := &config.Config{Secret: "test", Defaults: config.Defaults{AskTimeout: time.Hour, ProgressInterval: time.Millisecond, RunGrace: time.Hour},
 		Users: []config.User{
-			{ID: "alice", TokenSHA256: []string{hash("tok-alice")}, Routes: []config.Route{{Driver: "inbox"}}},
+			{ID: "alice", TokenSHA256: []string{hash("tok-alice"), hash("tok-alice-2")}, Routes: []config.Route{{Driver: "inbox"}}},
 			{ID: "bob", TokenSHA256: []string{hash("tok-bob")}, Routes: []config.Route{{Driver: "inbox"}}},
 		}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -127,21 +127,15 @@ func TestOnlyItsUserRevivesASession(t *testing.T) {
 	serve(instance(t, st, true))
 	agent := connect(t, srv.URL, "tok-alice", "claude-code")
 	sid := agent.ID()
+	waitRecorded(t, st, sid)
 	serve(instance(t, st, true))
 
-	// bob presents alice's session id after the restart.
-	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-	req.Header.Set("Authorization", "Bearer tok-bob")
-	req.Header.Set("Mcp-Session-Id", sid)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("bob got %d", resp.StatusCode)
+	// bob, and another agent of alice with its own token, present alice's
+	// session id after the restart.
+	for _, tok := range []string{"tok-bob", "tok-alice-2"} {
+		if code := listToolsIn(t, srv.URL, tok, sid); code != http.StatusNotFound {
+			t.Fatalf("%s got %d", tok, code)
+		}
 	}
 	// alice's agent still gets it back.
 	if got := call(t, agent, "check_messages", map[string]any{}); got["note"] != "Nothing from the human." {
@@ -155,11 +149,63 @@ func TestEndedSessionsStayEnded(t *testing.T) {
 	serve(instance(t, st, true))
 	agent := connect(t, srv.URL, "tok-alice", "claude-code")
 	sid := agent.ID()
-	if _, ok, _ := st.GetSession(sid); !ok {
-		t.Fatal("session not recorded")
-	}
+	waitRecorded(t, st, sid)
 	agent.Close() // DELETE
 	if _, ok, _ := st.GetSession(sid); ok {
 		t.Fatal("a closed session is still revivable")
+	}
+}
+
+// listToolsIn posts tools/list to MCP session sid with token tok and
+// returns the status.
+func listToolsIn(t *testing.T, url, tok, sid string) int {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, url+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Mcp-Session-Id", sid)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestAnotherTokenOfTheUserCannotUseASession(t *testing.T) {
+	st := openStore(t)
+	srv, serve := restartable(t)
+	serve(instance(t, st, true))
+	agent := connect(t, srv.URL, "tok-alice", "claude-code")
+	sid := agent.ID()
+
+	// Another agent of alice, with its own token, presents the live session.
+	if code := listToolsIn(t, srv.URL, "tok-alice-2", sid); code != http.StatusForbidden {
+		t.Fatalf("live session: tok-alice-2 got %d", code)
+	}
+	// After a restart, the owner revives it, and it stays bound.
+	waitRecorded(t, st, sid)
+	serve(instance(t, st, true))
+	call(t, agent, "check_messages", map[string]any{})
+	if code := listToolsIn(t, srv.URL, "tok-alice-2", sid); code != http.StatusForbidden {
+		t.Fatalf("revived session: tok-alice-2 got %d", code)
+	}
+	if code := listToolsIn(t, srv.URL, "tok-alice", sid); code != http.StatusOK {
+		t.Fatalf("owner got %d", code)
+	}
+}
+
+// waitRecorded waits until session sid is in the state file, which its
+// writer reaches a little after the session started.
+func waitRecorded(t *testing.T, st *store.Bolt, sid string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, ok, _ := st.GetSession(sid); ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the session never reached the state file")
+		}
 	}
 }

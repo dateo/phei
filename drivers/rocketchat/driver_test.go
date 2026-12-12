@@ -190,3 +190,44 @@ func TestBadToken(t *testing.T) {
 		t.Fatal("configured without credentials")
 	}
 }
+
+// A username can change hands, a user id cannot: an address "id:<user id>"
+// reaches that user, and their replies carry the id, whatever they are
+// called now.
+func TestAddressByUserID(t *testing.T) {
+	f := newFake(t)
+	d := f.driver()
+	ctx := context.Background()
+	ch := f.listen(d)
+	q := ask("q_1", driver.KindConfirm)
+	q.Recipient = "id:alice-id"
+	ref, err := d.Deliver(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dm := f.requests("/api/v1/dm.create"); len(dm) != 1 || dm[0].Body["username"] != "alice" {
+		t.Fatalf("dm: %+v", dm)
+	}
+	qmsg := strings.Split(ref, "|")[1]
+
+	// alice renamed herself: her reply still names her by id.
+	f.push(rcMessage{ID: "u1", RID: "dm-alice", TMID: qmsg, Msg: "yes", U: rcUser{ID: "alice-id", Username: "alice2"}})
+	if a := receive(t, ch); a.Identity != "id:alice-id" {
+		t.Fatalf("answer %+v", a)
+	}
+	// Someone else took the name alice, or one that looks like an id: not her.
+	f.push(rcMessage{ID: "u2", RID: "dm-alice", TMID: qmsg, Msg: "no", U: rcUser{ID: "mallory-id", Username: "alice"}})
+	if a := receive(t, ch); a.Identity != "alice" {
+		t.Fatalf("answer %+v", a)
+	}
+	f.push(rcMessage{ID: "u3", RID: "dm-alice", TMID: qmsg, Msg: "no", U: rcUser{ID: "mallory-id", Username: "id:alice-id"}})
+	if a := receive(t, ch); a.Identity != "" {
+		t.Fatalf("answer %+v", a)
+	}
+
+	// An unknown id fails the delivery.
+	q.Recipient, q.QuestionID = "id:nobody", "q_2"
+	if _, err := d.Deliver(ctx, q); err == nil {
+		t.Fatal("delivered to an unknown user id")
+	}
+}

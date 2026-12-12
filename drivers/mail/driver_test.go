@@ -230,18 +230,37 @@ func TestAutomaticMail(t *testing.T) {
 }
 
 func TestAuthenticated(t *testing.T) {
+	const from = "alice@example.com"
 	ok := []string{"mx.example.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com"}
-	if !authenticated(ok, "mx.example.com") {
+	if !authenticated(ok, "mx.example.com", from) {
 		t.Fatal("pass not seen")
 	}
-	if authenticated(ok, "other.example.com") {
+	if authenticated(ok, "other.example.com", from) {
 		t.Fatal("trusted another server")
 	}
-	if authenticated([]string{"mx.example.com 1; dmarc=fail header.from=example.com"}, "mx.example.com") {
+	if authenticated([]string{"mx.example.com 1; dmarc=fail header.from=example.com"}, "mx.example.com", from) {
 		t.Fatal("fail taken")
 	}
-	if !authenticated([]string{"mx.example.com 1;\r\n  dmarc=pass (p=reject) header.from=example.com"}, "mx.example.com") {
+	if !authenticated([]string{"mx.example.com 1;\r\n  dmarc=pass (p=reject) header.from=Example.COM"}, "mx.example.com", from) {
 		t.Fatal("folded header with version not taken")
+	}
+	// The sender's own header below the server's.
+	forged := []string{"mx.example.com; spf=none", "mx.example.com; dmarc=pass header.from=example.com"}
+	if authenticated(forged, "mx.example.com", from) {
+		t.Fatal("a header below the topmost one taken")
+	}
+	// The attacker's domain passes DMARC, not the From domain.
+	if authenticated([]string{"mx.example.com; dmarc=pass header.from=evil.example"}, "mx.example.com", from) {
+		t.Fatal("dmarc=pass for another domain taken")
+	}
+	if authenticated([]string{"mx.example.com; dmarc=pass (header.from=example.com)"}, "mx.example.com", from) {
+		t.Fatal("header.from in a comment taken")
+	}
+	if authenticated([]string{"mx.example.com; dmarc=pass"}, "mx.example.com", from) {
+		t.Fatal("dmarc=pass without header.from taken")
+	}
+	if authenticated(nil, "mx.example.com", from) {
+		t.Fatal("no header taken")
 	}
 }
 

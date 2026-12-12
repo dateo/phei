@@ -2,17 +2,22 @@
 // every delivery to stderr (phei logs it) and accepts answers on
 // /inbound/echo/answer as {"questionId", "identity", "value"}.
 //
-// It trusts the identity it is sent, so it is a demo only: a real driver
-// verifies its callbacks (Teams' bearer JWT, Slack's signing secret, ...).
+// Answers need "Authorization: Bearer <secret>", the secret being in the
+// environment variable named by the config's secret_env; without one the
+// plugin takes no answers. Whoever has the secret can answer as any echo
+// address, so it is a demo only: a real driver verifies who is calling
+// (Teams' bearer JWT, Slack's signing secret, ...).
 //
 //	go build -o plugins/phei-driver-echo ./examples/phei-driver-echo
 package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/dateo/phei/pkg/driver"
 	"github.com/dateo/phei/pkg/sdk"
@@ -21,6 +26,7 @@ import (
 type echo struct {
 	driver.Base
 	prefix string
+	secret string
 }
 
 func (e *echo) Describe(context.Context) (driver.Info, error) {
@@ -33,12 +39,19 @@ func (e *echo) Describe(context.Context) (driver.Info, error) {
 
 func (e *echo) Configure(_ context.Context, config json.RawMessage) error {
 	var c struct {
-		Prefix string `json:"prefix"`
+		Prefix    string `json:"prefix"`
+		SecretEnv string `json:"secret_env"`
 	}
 	if err := json.Unmarshal(config, &c); err != nil {
 		return err
 	}
 	e.prefix = c.Prefix
+	e.secret = ""
+	if c.SecretEnv != "" {
+		if e.secret = os.Getenv(c.SecretEnv); e.secret == "" {
+			return fmt.Errorf("secret_env: %s is empty", c.SecretEnv)
+		}
+	}
 	return nil
 }
 
@@ -54,11 +67,27 @@ func (e *echo) HandleInbound(_ context.Context, req driver.InboundRequest) (driv
 	if req.Method != "POST" || req.Path != "/answer" {
 		return driver.InboundResponse{Status: 404}, nil
 	}
+	if e.secret == "" || subtle.ConstantTimeCompare([]byte(header(req.Header, "Authorization")), []byte("Bearer "+e.secret)) != 1 {
+		return driver.InboundResponse{Status: 401}, nil
+	}
 	var a driver.Answer
 	if err := json.Unmarshal(req.Body, &a); err != nil {
 		return driver.InboundResponse{Status: 400, Body: []byte(err.Error())}, nil
 	}
+	// Only what the caller may say: the answer is on echo, never on a
+	// channel or identity key it names.
+	a = driver.Answer{QuestionID: a.QuestionID, Identity: a.Identity, Value: a.Value, Text: a.Text}
 	return driver.InboundResponse{Status: 202, Answers: []driver.Answer{a}}, nil
+}
+
+// header looks name up in h whatever its case.
+func header(h map[string]string, name string) string {
+	for k, v := range h {
+		if strings.EqualFold(k, name) {
+			return v
+		}
+	}
+	return ""
 }
 
 func main() { sdk.Serve(&echo{}) }

@@ -73,7 +73,7 @@ func TestWorker(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if got := tm.Task(task.ID); got.Result != "did "+task.ID+" for Add an index" || got.Assignee != "w-alice-box1" {
+	if got := tm.Task(task.ID); got.Result != "did "+task.ID+" for Add an index" || got.Assignee != "w-box1@alice" {
 		t.Fatalf("task: %+v", got)
 	}
 	cancel()
