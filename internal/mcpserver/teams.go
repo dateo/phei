@@ -318,10 +318,22 @@ func (s *Server) agentSession(req *mcp.CallToolRequest) (string, error) {
 	if !broker.AgentName.MatchString(agent) {
 		return sid, nil
 	}
-	if hs := s.teams.SessionOfProc(s.principalOf(req), req.Extra.Header.Get(procHeader), agent); hs != "" {
+	// The hook session counts only for the token that opened it: another
+	// agent of the user cannot claim its process and act as it.
+	if hs := s.teams.SessionOfProc(s.principalOf(req), req.Extra.Header.Get(procHeader), agent); hs != "" && s.b.CredentialMatches(hs, credentialOf(req)) {
 		return hs, nil
 	}
 	return sid, nil
+}
+
+// credentialOf is the credential of the request's bearer token (see
+// broker.WithCredential), "" without one.
+func credentialOf(req *mcp.CallToolRequest) string {
+	if req.Extra == nil || req.Extra.TokenInfo == nil {
+		return ""
+	}
+	c, _ := req.Extra.TokenInfo.Extra["credential"].(string)
+	return c
 }
 
 type TeamQuestionIn struct {

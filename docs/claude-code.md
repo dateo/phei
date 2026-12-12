@@ -4,7 +4,7 @@ title: "Claude Code"
 description: "The phei plugin for Claude Code: its MCP tools and the hooks that report turns, hand over messages, stop Claude and ask permission prompts through phei."
 tags: [claude-code, plugin, hooks, mcp]
 status: stable
-timestamp: "2026-11-28T13:17:50Z"
+timestamp: "2026-12-11T16:00:00Z"
 generated: {by: "human:czeumer", at: "2026-11-28T13:17:50Z"}
 sources:
   - .claude-plugin/marketplace.json
@@ -82,7 +82,10 @@ the run.
    or from a checkout: `claude plugin marketplace add ./phei`. Claude Code asks
    for phei's URL (default `http://127.0.0.1:7777`) and your token (from
    `phei token` or the web inbox). The token goes into your system's credential
-   store, not into `settings.json`.
+   store, not into `settings.json`. Give each Claude Code its own token, and not
+   an admin token (`admin_sha256`): a hook session belongs to the token that
+   opened it, and an agent's token cannot answer questions or prompt other
+   agents in your name ([README](../README.md#your-tokens-and-your-agents-tokens)).
 
 3. If you added phei with `claude mcp add` before, remove that entry
    (`claude mcp remove phei`). The plugin brings its own, and two would offer

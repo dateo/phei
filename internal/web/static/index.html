@@ -229,6 +229,9 @@ async function renderUsage(days = 30) {
 }
 
 const stateClass = { working: 's-active', limited: 's-failure', offline: 's-abandoned' };
+// own reads a lookup table by a key that comes from outside: never from its
+// prototype (an agent's surface could have polluted it).
+const own = (table, k) => Object.hasOwn(table, k) ? table[k] : undefined;
 
 // The teams page: the user's agent teams, and who leads them.
 async function renderTeams() {
@@ -253,7 +256,7 @@ function teamCard(v) {
   ].filter(Boolean).join(' · ');
   const members = v.peers.map(p => {
     const role = p.role === 'leader' ? `<strong>leader</strong>${t.pinned === p.sessionId ? ' (pinned by you)' : ''}` : p.worker ? 'worker' : 'member';
-    const state = p.info.state ? `<span class="${stateClass[p.info.state] || ''}">${esc(p.info.state)}</span>` : '';
+    const state = p.info.state ? `<span class="${own(stateClass, p.info.state) || ''}">${esc(p.info.state)}</span>` : '';
     const doing = p.run ? esc(p.run.title) : esc(p.info.activity || '');
     let btn = '';
     if (p.role === 'leader') btn = t.pinned === p.sessionId ? `<button data-pin="false" data-s="${esc(p.sessionId)}">Unpin</button>`
@@ -320,10 +323,13 @@ function renderSurface(msgs, answer) {
   const comps = {}, data = {};
   let errHandler = () => {};
   const ptr = p => String(p).split('/').filter(Boolean).map(x => x.replace(/~1/g, '/').replace(/~0/g, '~'));
-  const get = p => ptr(p).reduce((o, k) => o == null ? undefined : o[k], data);
+  // Paths come from the agent: they never reach a prototype.
+  const unsafe = k => k === '__proto__' || k === 'constructor' || k === 'prototype';
+  const get = p => ptr(p).reduce((o, k) => o == null || unsafe(k) || !Object.hasOwn(Object(o), k) ? undefined : o[k], data);
   const set = (p, v) => {
-    const ks = ptr(p); if (!ks.length) return;
-    let o = data; for (const k of ks.slice(0, -1)) o = (o[k] ??= {});
+    const ks = ptr(p); if (!ks.length || ks.some(unsafe)) return;
+    let o = data;
+    for (const k of ks.slice(0, -1)) { if (!Object.hasOwn(o, k) || o[k] == null || typeof o[k] !== 'object') o[k] = {}; o = o[k]; }
     o[ks[ks.length - 1]] = v;
   };
   for (const m of msgs) {
@@ -441,7 +447,7 @@ function talkTo(el, target, messages) {
   const box = document.createElement('div');
   box.innerHTML = `<div class="row" style="margin-top:10px"><button data-k="status">Status?</button><button data-k="stop">Stop</button><button data-k="prompt">Prompt…</button></div>
     <div data-p hidden><textarea placeholder="A new instruction for the agent"></textarea><div class="row" style="margin-top:6px"><button class="primary" data-send>Send</button></div></div>
-    ${mine.map(m => `<div class="meta">${kindLabel[m.kind]}${m.text ? ': ' + esc(m.text.slice(0, 80)) : ''} · sent ${ago(m.created)} · ${m.delivered ? 'delivered ' + ago(m.delivered) : 'waiting for the agent to check in'}</div>`).join('')}
+    ${mine.map(m => `<div class="meta">${esc(own(kindLabel, m.kind) || '')}${m.text ? ': ' + esc(m.text.slice(0, 80)) : ''} · sent ${ago(m.created)} · ${m.delivered ? 'delivered ' + ago(m.delivered) : 'waiting for the agent to check in'}</div>`).join('')}
     <div class="err"></div>`;
   const fail = e => box.querySelector('.err').textContent = e.message;
   const send = (kind, text) => api('/api/messages', { method:'POST', body: JSON.stringify({ kind, text, ...target }) }).then(() => renderInbox('runs')).catch(fail);

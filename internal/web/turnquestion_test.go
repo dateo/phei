@@ -28,8 +28,15 @@ func TestTurnQuestionEndpoints(t *testing.T) {
 	}
 	id := q["id"].(string)
 	question := srv.URL + "/api/questions/" + id
-	if code, got := api(t, http.MethodGet, question, "tok-alice", nil); code != http.StatusOK || got["status"] != "pending" {
+	if code, got := api(t, http.MethodGet, question, "tok-admin", nil); code != http.StatusOK || got["status"] != "pending" {
 		t.Fatalf("get: %d %v", code, got)
+	}
+	// Agents read and answer no questions over REST: only the user does.
+	if code, _ := api(t, http.MethodGet, question, "tok-alice", nil); code != http.StatusForbidden {
+		t.Fatalf("agent token read the question: %d", code)
+	}
+	if code, _ := api(t, http.MethodPost, question+"/answer", "tok-alice", map[string]any{"value": true}); code != http.StatusForbidden {
+		t.Fatalf("agent token answered: %d", code)
 	}
 	if code, out := api(t, http.MethodPost, question+"/answer", "tok-admin", map[string]any{"value": true, "comment": "go"}); code != http.StatusOK {
 		t.Fatalf("answer: %d %v", code, out)

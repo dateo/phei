@@ -96,11 +96,12 @@ type User struct {
 	// (`phei token` makes one). Users can also make their own in the web
 	// inbox.
 	TokenSHA256 []string `yaml:"token_sha256"`
-	// AdminSHA256 are hashes of tokens that may also change the user's
-	// teams (create, edit, delete, add or remove sessions, choose leaders),
-	// e.g. the token of a UI that acts for the user. Once set, the tokens in
-	// token_sha256 (agents') may only read teams; without it, every token
-	// of the user may change them.
+	// AdminSHA256 are hashes of the tokens that act as the user, not as one
+	// of their agents, e.g. the token of a UI that acts for the user. Once
+	// set, only these (and a login with one of them, or OIDC) may read the
+	// inbox, answer questions, send messages to sessions, manage tokens and
+	// change teams; the tokens in token_sha256 (agents') may only read teams.
+	// Without it, every token of the user counts as the user.
 	AdminSHA256 []string `yaml:"admin_sha256"`
 	// OIDC is the user's value of oidc.claim (e.g. their mail address);
 	// empty means their id.

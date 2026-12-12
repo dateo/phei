@@ -8,6 +8,11 @@
 
 ## 2026-12-11
 
+* **Update**: README: with `admin_sha256` set, only a human credential (an admin token, an inbox login with one, OIDC) reads the inbox and events, reads and answers questions, sends messages to sessions, and manages tokens and settings; agent tokens get `403`. `/api/login` takes only admin tokens from such users. Inbox logins made before this change end once. `phei serve` warns about users without `admin_sha256`.
+* **Update**: README, [Claude Code](claude-code.md): a Claude Code hook session belongs to the token that opened it; give each agent its own token.
+* **Update**: README: limits on a question's size (prompt 32 KiB, schema 64 KiB, surface 256 KiB, 50 options of 1 KiB) and on undelivered messages (100 per session); every response carries a Content-Security-Policy, `X-Frame-Options`, `nosniff` and `no-referrer`.
+* **Update**: [Agent teams](agent-teams.md): who acts as the human, and that `from_human` messages come only from the human's own credentials.
+* **Update**: [Docker](docker.md): a second token under `admin_sha256` for yourself.
 * **Update**: Dependencies: Go 1.27.5, current Go modules and CI actions. The pages name no Go or action versions, so none changed; the [Docker](docker.md) image still builds from `golang:1.27-trixie`, which now carries Go 1.27.5.
 
 ## 2026-12-09

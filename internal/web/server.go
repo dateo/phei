@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -106,10 +107,12 @@ func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler
 	mux.HandleFunc("GET /api/auth", s.authOptions)
 	mux.HandleFunc("GET /auth/login", s.oidcStart)
 	mux.HandleFunc("GET /auth/callback", s.oidcCallback)
-	mux.HandleFunc("GET /api/tokens", s.authed(s.listTokens))
-	mux.HandleFunc("POST /api/tokens", s.authed(s.createToken))
-	mux.HandleFunc("DELETE /api/tokens/{id}", s.authed(s.revokeToken))
-	mux.HandleFunc("PUT /api/settings", s.authed(s.putSettings))
+	// What only the user does (not their agents) needs a human credential:
+	// see human.
+	mux.HandleFunc("GET /api/tokens", s.human(s.listTokens))
+	mux.HandleFunc("POST /api/tokens", s.human(s.createToken))
+	mux.HandleFunc("DELETE /api/tokens/{id}", s.human(s.revokeToken))
+	mux.HandleFunc("PUT /api/settings", s.human(s.putSettings))
 	mux.HandleFunc("POST /api/usage", s.authed(s.reportUsage))
 	mux.HandleFunc("GET /api/usage", s.authed(s.usageSummary))
 	mux.HandleFunc("POST /api/hooks/claude-code", s.authed(s.claudeCodeHook))
@@ -118,15 +121,15 @@ func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.HandleFunc("GET /api/me", s.authed(s.me))
-	mux.HandleFunc("GET /api/inbox", s.authed(s.inbox))
-	mux.HandleFunc("GET /api/events", s.authed(s.events))
+	mux.HandleFunc("GET /api/inbox", s.human(s.inbox))
+	mux.HandleFunc("GET /api/events", s.human(s.events))
 	mux.HandleFunc("GET /api/sessions", s.authed(s.sessions))
 	mux.HandleFunc("GET /api/drivers", s.authed(s.drivers))
-	mux.HandleFunc("POST /api/questions/{id}/answer", s.authed(s.answer))
-	mux.HandleFunc("GET /api/questions/{id}", s.authed(s.question))
+	mux.HandleFunc("POST /api/questions/{id}/answer", s.human(s.answer))
+	mux.HandleFunc("GET /api/questions/{id}", s.human(s.question))
 	mux.HandleFunc("DELETE /api/questions/{id}", s.admin(s.withdrawQuestion))
 	mux.HandleFunc("POST /api/sessions/{session}/questions", s.admin(s.askForSession))
-	mux.HandleFunc("POST /api/messages", s.authed(s.sendMessage))
+	mux.HandleFunc("POST /api/messages", s.human(s.sendMessage))
 	mux.HandleFunc("GET /api/link/{id}", s.linkQuestion)
 	mux.HandleFunc("POST /api/link/{id}/answer", s.linkAnswer)
 	// Channels call back with GET (verification handshakes) and POST.
@@ -141,7 +144,36 @@ func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler
 	// The dateo tokens and IBM Plex (from @dateo/tokens, scripts/dateo-tokens.sh).
 	dateo, _ := fs.Sub(sub, "dateo")
 	mux.Handle("GET /dateo/", http.StripPrefix("/dateo/", http.FileServerFS(dateo)))
-	return mux
+	return securityHeaders(mux)
+}
+
+// pageCSP lets the page run only its own scripts: the inline ones of
+// index.html, by hash, and files of this server. Agents put text into the
+// page, so a script that slipped through escaping still does not run.
+var pageCSP = func() string {
+	page, _ := static.ReadFile("static/index.html")
+	hashes := ""
+	for _, m := range regexp.MustCompile(`(?s)<script>(.*?)</script>`).FindAllSubmatch(page, -1) {
+		sum := sha256.Sum256(m[1])
+		hashes += " 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+	}
+	return "default-src 'self'; script-src 'self'" + hashes + "; style-src 'self' 'unsafe-inline'; " +
+		"img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; " +
+		"form-action 'self'; frame-ancestors 'none'"
+}()
+
+// securityHeaders sets what every response of phei carries: no framing
+// (answer links could be clicked through another site), no sniffing, and no
+// referrer (an answer link's signature is in its URL).
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", pageCSP)
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // userByToken returns the user a bearer token belongs to: one from the
@@ -166,7 +198,22 @@ func (s *Server) verifyToken(_ context.Context, token string, _ *http.Request) (
 	}
 	// UserID also binds each MCP session to its user: another token cannot
 	// take a session over.
-	return &auth.TokenInfo{UserID: u.ID, Expiration: time.Now().Add(24 * time.Hour)}, nil
+	return &auth.TokenInfo{UserID: u.ID, Expiration: time.Now().Add(24 * time.Hour),
+		Extra: map[string]any{"credential": credentialOf(token)}}, nil
+}
+
+// credential names the bearer token of r (broker.WithCredential), "" for a
+// browser login.
+func (s *Server) credential(r *http.Request) string {
+	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		return credentialOf(strings.TrimPrefix(h, "Bearer "))
+	}
+	return ""
+}
+
+func credentialOf(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:12])
 }
 
 // Link implements broker.LinkFunc.
@@ -200,7 +247,7 @@ func (s *Server) principal(r *http.Request) string {
 		return ""
 	}
 	user, exp, sig := parts[0], parts[1], parts[2]
-	if !hmac.Equal([]byte(sig), []byte(s.sign("c", user, exp))) {
+	if !hmac.Equal([]byte(sig), []byte(s.sign(cookieLabel, user, exp))) {
 		return ""
 	}
 	if n, err := strconv.ParseInt(exp, 10, 64); err != nil || time.Now().Unix() > n {
@@ -228,9 +275,12 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, string)) http
 	}
 }
 
-// isAdmin tells whether the request may change the user's teams: an admin
-// token (admin_sha256), or the user logged in to the web inbox. A browser
-// login counts as the user; agents use their bearer tokens.
+// isAdmin tells whether the request comes from the user rather than one of
+// their agents: an admin token (admin_sha256), or the user logged in to the
+// web inbox. A browser login counts as the user, since /api/login takes only
+// admin tokens from a user who has them, and OIDC is the user themselves.
+// A user without admin tokens cannot tell their tokens apart: every one of
+// them counts as the user, as before admin tokens existed.
 func (s *Server) isAdmin(r *http.Request) bool {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		tok := strings.TrimPrefix(h, "Bearer ")
@@ -242,6 +292,20 @@ func (s *Server) isAdmin(r *http.Request) bool {
 		return u != nil && len(u.AdminSHA256) == 0
 	}
 	return s.principal(r) != ""
+}
+
+// human is authed for what only the user may do, not their agents: read the
+// inbox, answer questions, send prompts to sessions, manage tokens. An agent
+// token that could do these could answer the other agents' questions and
+// permission prompts, or prompt them in the user's name.
+func (s *Server) human(h func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+	return s.authed(func(w http.ResponseWriter, r *http.Request, p string) {
+		if !s.isAdmin(r) {
+			writeErr(w, http.StatusForbidden, "only the user may do this, not an agent token: use an admin token or log in")
+			return
+		}
+		h(w, r, p)
+	})
 }
 
 // admin is authed for changes only the user may make.
@@ -263,14 +327,26 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	u := s.userByToken(strings.TrimSpace(in.Token))
+	tok := strings.TrimSpace(in.Token)
+	u := s.userByToken(tok)
 	if u == nil {
 		writeErr(w, http.StatusUnauthorized, "unknown token")
+		return
+	}
+	// A login counts as the user (isAdmin), so a user with admin tokens logs
+	// in with one of them, not with an agent's token.
+	if len(u.AdminSHA256) > 0 && !s.cfg.IsAdminToken(tok) {
+		writeErr(w, http.StatusForbidden, "log in with an admin token: this one is an agent's")
 		return
 	}
 	s.setSession(w, u.ID)
 	writeJSON(w, map[string]string{"id": u.ID, "name": u.Name})
 }
+
+// cookieLabel signs session cookies. It changed from "c" when /api/login
+// stopped taking agent tokens from users with admin tokens: logins made
+// before then end.
+const cookieLabel = "c2"
 
 // sessionTTL is how long a login lasts.
 const sessionTTL = 7 * 24 * time.Hour
@@ -280,7 +356,7 @@ func (s *Server) setSession(w http.ResponseWriter, userID string) {
 	user := hex.EncodeToString([]byte(userID))
 	exp := strconv.FormatInt(time.Now().Add(sessionTTL).Unix(), 10)
 	http.SetCookie(w, &http.Cookie{
-		Name: cookieName, Value: user + "." + exp + "." + s.sign("c", user, exp), Path: "/",
+		Name: cookieName, Value: user + "." + exp + "." + s.sign(cookieLabel, user, exp), Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: s.secure(),
 		MaxAge: int(sessionTTL.Seconds()),
 	})
@@ -337,10 +413,12 @@ func (s *Server) claudeCodeHook(w http.ResponseWriter, r *http.Request, p string
 		return
 	}
 	wait, _ := time.ParseDuration(r.URL.Query().Get("wait"))
-	out, err := s.ccHooks.Handle(r.Context(), p, body, wait)
+	out, err := s.ccHooks.Handle(broker.WithCredential(r.Context(), s.credential(r)), p, body, wait)
 	switch {
 	case errors.Is(err, broker.ErrInvalid):
 		writeErr(w, http.StatusUnprocessableEntity, err.Error())
+	case errors.Is(err, broker.ErrForbidden):
+		writeErr(w, http.StatusForbidden, err.Error())
 	case err != nil:
 		s.log.Warn("claude code hook", "user", p, "err", err)
 		writeErr(w, http.StatusInternalServerError, "the hook failed")
