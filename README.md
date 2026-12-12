@@ -66,6 +66,11 @@ asks about a finished turn's open points with `"source": "turn"`). It follows
 the question with `GET /api/questions/{id}` (status and answer) and withdraws it
 with `DELETE /api/questions/{id}` once the matter is settled elsewhere.
 
+A service can also send you a finished notice, with no question: `POST /api/reports`
+takes `source` (a short lower-case name), `title`, `summary` and `urgency`, and
+delivers one notification, as at the end of a run, under the session
+`phei-report-<source>` (marathon sends its weekly token summary this way).
+
 ## Many sessions, many users
 
 ```mermaid
@@ -175,6 +180,7 @@ inbox login with one, or an OIDC login, may:
 | `GET /api/tokens`, `POST /api/tokens`, `DELETE /api/tokens/{id}` | list, make and revoke tokens |
 | `PUT /api/settings` | change settings such as the question mode |
 | `POST /api/sessions/{session}/questions`, `DELETE /api/questions/{id}` | ask for a session, withdraw a question |
+| `POST /api/reports` | send a finished notice (a service's report) |
 | team changes ([docs/agent-teams.md](docs/agent-teams.md#who-may-change-teams)) | make, change and delete teams, choose leaders |
 
 An agent's token gets `403` there, so an agent that a prompt injection took

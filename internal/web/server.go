@@ -130,6 +130,7 @@ func (s *Server) Handler(mcpServer func(*http.Request) *mcp.Server) http.Handler
 	mux.HandleFunc("DELETE /api/questions/{id}", s.admin(s.withdrawQuestion))
 	mux.HandleFunc("POST /api/sessions/{session}/questions", s.admin(s.askForSession))
 	mux.HandleFunc("POST /api/messages", s.human(s.sendMessage))
+	mux.HandleFunc("POST /api/reports", s.admin(s.report))
 	mux.HandleFunc("GET /api/link/{id}", s.linkQuestion)
 	mux.HandleFunc("POST /api/link/{id}/answer", s.linkAnswer)
 	// Channels call back with GET (verification handshakes) and POST.
