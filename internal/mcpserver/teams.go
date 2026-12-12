@@ -63,7 +63,10 @@ func (s *Server) addTeamTools(srv *mcp.Server) {
 			"in a git worktree of your repository. The human may be asked first; " +
 			"the call returns at once with the task. Its result, or why it did not start, comes to you as a from_agents " +
 			"message of kind result. The team allows only a few such sessions at a time. Pick the tier the task needs, not " +
-			"the largest; when a spawned task failed, spawn it again one tier up with escalated_from.",
+			"the largest; when a spawned task failed, spawn it again one tier up with escalated_from. " +
+			"To find out which tier a kind of task needs, give compare_tiers instead of tier (e.g. [\"small\", \"default\"]): " +
+			"the same task starts once per tier, each in its own worktree, judged by the same done_when; the human compares " +
+			"cost and outcome on the stack's Usage page. Use it before changing which tier you pick for such tasks, not for every task.",
 	}, s.teamSpawn)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "team_question",
@@ -238,8 +241,9 @@ func (r *ReportIn) report() *teams.TaskReport {
 }
 
 type TaskOut struct {
-	Task *teams.Task `json:"task,omitempty"`
-	Note string      `json:"note,omitempty"`
+	Task  *teams.Task  `json:"task,omitempty"`
+	Tasks []teams.Task `json:"tasks,omitempty"` // a comparison's tasks (team_spawn compare_tiers)
+	Note  string       `json:"note,omitempty"`
 	Incoming
 }
 
@@ -277,13 +281,14 @@ func (s *Server) teamTask(ctx context.Context, req *mcp.CallToolRequest, in Team
 }
 
 type TeamSpawnIn struct {
-	Agent         string  `json:"agent" jsonschema:"one of the team's agents, e.g. claude-2"`
-	Title         string  `json:"title" jsonschema:"the task, one line"`
-	Instructions  string  `json:"instructions" jsonschema:"what the session should do, and what to report"`
-	Tier          string  `json:"tier,omitempty" jsonschema:"small, default or large: the cheapest models that do the task reliably. small: mechanical work (renames, lint and format fixes, docs, sweeps, simple tests). default: ordinary features and fixes. large: architecture, reviews, cross-repository or risky changes. Empty is default."`
-	EscalatedFrom string  `json:"escalated_from,omitempty" jsonschema:"the id of a failed task of your team this one tries again, usually one tier up"`
-	Spec          *SpecIn `json:"spec,omitempty" jsonschema:"the task as structured fields; preferred over free-text instructions"`
-	Budget        int64   `json:"budget,omitempty" jsonschema:"the task's token budget (0 or empty: none): at 80 % you are warned, at 100 % the session is stopped and the human asked"`
+	Agent         string   `json:"agent" jsonschema:"one of the team's agents, e.g. claude-2"`
+	Title         string   `json:"title" jsonschema:"the task, one line"`
+	Instructions  string   `json:"instructions" jsonschema:"what the session should do, and what to report"`
+	Tier          string   `json:"tier,omitempty" jsonschema:"small, default or large: the cheapest models that do the task reliably. small: mechanical work (renames, lint and format fixes, docs, sweeps, simple tests). default: ordinary features and fixes. large: architecture, reviews, cross-repository or risky changes. Empty is default."`
+	EscalatedFrom string   `json:"escalated_from,omitempty" jsonschema:"the id of a failed task of your team this one tries again, usually one tier up"`
+	Spec          *SpecIn  `json:"spec,omitempty" jsonschema:"the task as structured fields; preferred over free-text instructions"`
+	Budget        int64    `json:"budget,omitempty" jsonschema:"the task's token budget (0 or empty: none): at 80 % you are warned, at 100 % the session is stopped and the human asked"`
+	CompareTiers  []string `json:"compare_tiers,omitempty" jsonschema:"an A/B comparison: 2 or 3 different tiers to run the same task on side by side, instead of tier; needs spec.done_when (or a Done when: line). Each needs a free place in the team."`
 }
 
 func (s *Server) teamSpawn(ctx context.Context, req *mcp.CallToolRequest, in TeamSpawnIn) (*mcp.CallToolResult, TaskOut, error) {
@@ -291,8 +296,23 @@ func (s *Server) teamSpawn(ctx context.Context, req *mcp.CallToolRequest, in Tea
 	if err != nil {
 		return nil, TaskOut{}, err
 	}
-	t, err := s.teams.Spawn(s.principalOf(req), sid, in.Agent, in.Title, in.Instructions,
-		teams.SpawnOpts{Tier: in.Tier, EscalatedFrom: in.EscalatedFrom, Spec: in.Spec.spec(), Budget: in.Budget})
+	opts := teams.SpawnOpts{Tier: in.Tier, EscalatedFrom: in.EscalatedFrom, Spec: in.Spec.spec(), Budget: in.Budget}
+	if len(in.CompareTiers) > 0 {
+		if in.Tier != "" {
+			return nil, TaskOut{}, fmt.Errorf("give tier or compare_tiers, not both")
+		}
+		tasks, err := s.teams.SpawnCompare(s.principalOf(req), sid, in.Agent, in.Title, in.Instructions, in.CompareTiers, opts)
+		if err != nil {
+			return nil, TaskOut{}, err
+		}
+		ids := make([]string, len(tasks))
+		for i, t := range tasks {
+			ids[i] = t.ID + " (" + t.Title + ")"
+		}
+		return nil, TaskOut{Task: &tasks[0], Tasks: tasks, Note: "Comparison " + tasks[0].Compare + ": started " + strings.Join(ids, ", ") +
+			". Each result comes to you as a from_agents message of kind result; the human compares them on the Usage page.", Incoming: s.incoming(sid, "")}, nil
+	}
+	t, err := s.teams.Spawn(s.principalOf(req), sid, in.Agent, in.Title, in.Instructions, opts)
 	if err != nil {
 		return nil, TaskOut{}, err
 	}

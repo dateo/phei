@@ -142,6 +142,9 @@ type Task struct {
 	// again one tier up.
 	Tier          string `json:"tier,omitempty"`
 	EscalatedFrom string `json:"escalatedFrom,omitempty"`
+	// Compare groups the tasks of one A/B comparison (compare.go): the same
+	// task spawned once per tier.
+	Compare string `json:"compare,omitempty"`
 	// Spec and Report are the structured handoff (handoff.go): what the task
 	// asks for and what its worker reported. Instructions and Result also
 	// hold their text.

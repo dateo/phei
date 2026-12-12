@@ -300,6 +300,15 @@ Its result reaches the leader as a `from_agents` message of kind `result`.
   leader can try it again one tier up and name it in `escalated_from` (a failed
   task of the same team); the task keeps `tier` and `escalatedFrom`, so the
   escalation rate can be measured. The approval question names the tier.
+- **An A/B comparison.** To learn which tier a kind of task needs, before
+  picking a cheaper one for good, the leader gives `compare_tiers` (2 or 3
+  different tiers, e.g. `["small", "default"]`) instead of `tier`. phei starts
+  the same task once per tier, each in its own worktree, titled
+  `… [A: small]`, `… [B: default]`, with the same budget and the same check:
+  a comparison needs `spec.done_when` or a `Done when:` line. Each needs a free
+  place (`spawn.max`), and with `ask` each asks you. The tasks share a
+  `compare` id; the stack compares their cost and outcome. The answer has
+  them all in `tasks`.
 
 **The spawner** is the service that starts sessions; phei only asks it:
 
