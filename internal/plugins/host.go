@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -315,10 +316,16 @@ func (h *Host) load(ctx context.Context, path string) {
 	// The process runs from the copy; it can go once started.
 	defer os.Remove(exe)
 
+	conf, confErr := h.cfg.DriverConfig(name)
+	cmd := exec.Command(exe)
+	cmd.Env = pluginEnv(conf)
 	client := plugin.NewClient(&plugin.ClientConfig{
-		HandshakeConfig:  sdk.HandshakeConfig,
-		Plugins:          plugin.PluginSet{sdk.PluginName: &sdk.GRPCPlugin{}},
-		Cmd:              exec.Command(exe),
+		HandshakeConfig: sdk.HandshakeConfig,
+		Plugins:         plugin.PluginSet{sdk.PluginName: &sdk.GRPCPlugin{}},
+		Cmd:             cmd,
+		// The plugin gets only the environment its config names, not
+		// phei's secrets for other drivers (see pluginEnv).
+		SkipHostEnv:      true,
 		SecureConfig:     &plugin.SecureConfig{Checksum: sum, Hash: sha256.New()},
 		AllowedProtocols: []plugin.Protocol{plugin.ProtocolGRPC},
 		Logger:           hclog.New(&hclog.LoggerOptions{Name: "plugin." + name, Level: hclog.Info}),
@@ -350,7 +357,7 @@ func (h *Host) load(ctx context.Context, path string) {
 		fail(fmt.Errorf("binary is named %q but the plugin calls itself %q", name, info.Name))
 		return
 	}
-	conf, err := h.cfg.DriverConfig(name)
+	err = confErr
 	if err == nil {
 		err = drv.Configure(ctx, conf)
 	}
@@ -377,6 +384,11 @@ func (h *Host) load(ctx context.Context, path string) {
 // serves, starts its answer stream and stops the previous generation.
 func (h *Host) swap(p *loaded, info driver.Info) error {
 	infos := info.ChannelInfos()
+	g := &guarded{Driver: p.drv, log: h.log, plugin: p.name, own: map[string]bool{p.name: true}}
+	for _, ci := range infos {
+		g.own[ci.Name] = true
+	}
+	p.drv = g
 	h.mu.Lock()
 	var old *loaded
 	for _, c := range h.channels {
@@ -411,6 +423,12 @@ func (h *Host) swap(p *loaded, info driver.Info) error {
 	} else if ch != nil {
 		go func() {
 			for a := range ch {
+				if !g.mine(a) {
+					if a.Token != "" {
+						_, _ = p.drv.CompleteInbound(actx, a.Token, []driver.AnswerResult{{QuestionID: a.QuestionID, Error: errForeign}})
+					}
+					continue
+				}
 				res := h.sink(actx, p.name, a)
 				if !res.Accepted {
 					h.log.Info("answer refused", "plugin", p.name, "question", a.QuestionID, "err", res.Error)
@@ -500,6 +518,88 @@ func (w *pluginOutput) Write(p []byte) (int, error) {
 		w.buf = nil
 	}
 	return len(p), nil
+}
+
+const errForeign = "forbidden: the answer names a channel of another driver"
+
+// guarded is a driver as phei sees it: answers it reports may only name its
+// own channels (or its plugin name) as their channel and identity key, so a
+// plugin cannot speak for users on another driver's channel.
+type guarded struct {
+	driver.Driver
+	log    *slog.Logger
+	plugin string
+	own    map[string]bool
+}
+
+// mine reports whether a stays within the driver's own channels, and logs
+// it when not.
+func (g *guarded) mine(a driver.Answer) bool {
+	if (a.Channel == "" || g.own[a.Channel]) && (a.IdentityKey == "" || g.own[a.IdentityKey]) {
+		return true
+	}
+	g.log.Warn("answer dropped: it names a channel the plugin does not serve", "plugin", g.plugin,
+		"channel", a.Channel, "identity_key", a.IdentityKey, "question", a.QuestionID)
+	return false
+}
+
+// HandleInbound drops the answers that name a channel the driver does not
+// serve.
+func (g *guarded) HandleInbound(ctx context.Context, req driver.InboundRequest) (driver.InboundResponse, error) {
+	resp, err := g.Driver.HandleInbound(ctx, req)
+	if err != nil || len(resp.Answers) == 0 {
+		return resp, err
+	}
+	kept := resp.Answers[:0:0]
+	for _, a := range resp.Answers {
+		if g.mine(a) {
+			kept = append(kept, a)
+		}
+	}
+	resp.Answers = kept
+	return resp, nil
+}
+
+// baseEnv are the environment variables every plugin gets, if set: what a
+// program needs to run, find certificates and reach the network.
+var baseEnv = []string{
+	"PATH", "HOME", "TMPDIR", "TZ", "LANG", "SSL_CERT_FILE", "SSL_CERT_DIR",
+	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+}
+
+// pluginEnv is the environment a plugin with config conf runs with:
+// baseEnv and the variables its config names in "*_env" keys, at any depth
+// (bot_token_env, smtp.password_env, ...).
+func pluginEnv(conf json.RawMessage) []string {
+	names := slices.Clone(baseEnv)
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, x := range v {
+				if s, ok := x.(string); ok && strings.HasSuffix(k, "_env") && s != "" {
+					names = append(names, s)
+				} else {
+					walk(x)
+				}
+			}
+		case []any:
+			for _, x := range v {
+				walk(x)
+			}
+		}
+	}
+	var v any
+	if json.Unmarshal(conf, &v) == nil {
+		walk(v)
+	}
+	var env []string
+	for _, n := range names {
+		if val, ok := os.LookupEnv(n); ok && !slices.Contains(env, n+"="+val) {
+			env = append(env, n+"="+val)
+		}
+	}
+	return env
 }
 
 // describeConfigured asks a configured driver again: what it can do may

@@ -536,7 +536,7 @@ func (d *Driver) fresh(ev *event.Event) bool {
 
 func (d *Driver) onMessage(ctx context.Context, ev *event.Event) {
 	m := ev.Content.AsMessage()
-	if m == nil || !d.fresh(ev) {
+	if m == nil || d.plainInEncrypted(ctx, ev) || !d.fresh(ev) {
 		return
 	}
 	if m.RelatesTo != nil && m.RelatesTo.Type == event.RelReplace {
@@ -670,7 +670,7 @@ func reactionCommand(key string) string {
 
 func (d *Driver) onReaction(ctx context.Context, ev *event.Event) {
 	r := ev.Content.AsReaction()
-	if r == nil || r.RelatesTo.Type != event.RelAnnotation || !d.fresh(ev) {
+	if r == nil || r.RelatesTo.Type != event.RelAnnotation || d.plainInEncrypted(ctx, ev) || !d.fresh(ev) {
 		return
 	}
 	d.mu.Lock()
@@ -709,6 +709,35 @@ func (d *Driver) onUndecryptable(ctx context.Context, ev *event.Event) {
 	}
 	d.say(ctx, ev.RoomID, "", ev.ID, "I could not decrypt this message, so it did not reach phei. "+
 		"Please send it again, or answer in phei.")
+}
+
+// plainInEncrypted reports whether ev came unencrypted into an encrypted
+// room while the bot reads encrypted messages. People's clients encrypt
+// there; a plain event is the homeserver's (or someone with its access)
+// and must not count as theirs.
+func (d *Driver) plainInEncrypted(ctx context.Context, ev *event.Event) bool {
+	if ev.Mautrix.WasEncrypted || d.cfg.Encryption == nil {
+		return false
+	}
+	cli := d.cur()
+	if cli == nil {
+		return false
+	}
+	if cli.StateStore != nil {
+		if enc, err := cli.StateStore.IsEncrypted(ctx, ev.RoomID); err == nil && enc {
+			return d.ignorePlain(ev)
+		}
+	}
+	var enc event.EncryptionEventContent
+	if cli.StateEvent(ctx, ev.RoomID, event.StateEncryption, "", &enc) == nil && enc.Algorithm != "" {
+		return d.ignorePlain(ev)
+	}
+	return false
+}
+
+func (d *Driver) ignorePlain(ev *event.Event) bool {
+	logf("ignoring an unencrypted %s from %s in encrypted room %s", ev.Type.Type, ev.Sender, ev.RoomID)
+	return true
 }
 
 // onEncrypted sees encrypted events without encryption on: the bot cannot
@@ -824,7 +853,9 @@ func (d *Driver) itemOf(ctx context.Context, room id.RoomID, ev id.EventID) (kin
 	if pm == nil || (pm.RelatesTo != nil && pm.RelatesTo.Type == event.RelReplace) {
 		return "", ""
 	}
-	if sub := itemMarker.FindStringSubmatch(pm.Body); sub != nil {
+	// phei's marker is the last line; agent text above may carry a fake.
+	if all := itemMarker.FindAllStringSubmatch(pm.Body, -1); len(all) > 0 {
+		sub := all[len(all)-1]
 		return sub[1][:1], sub[1]
 	}
 	return "", ""

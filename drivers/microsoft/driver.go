@@ -370,6 +370,9 @@ func (d *Driver) HandleInbound(ctx context.Context, req driver.InboundRequest) (
 	if err := d.verify.verify(ctx, header(req.Header, "Authorization"), a.ChannelID, a.ServiceURL); err != nil {
 		return driver.InboundResponse{Status: http.StatusUnauthorized, Body: []byte(err.Error())}, nil
 	}
+	if err := d.ours(a); err != nil {
+		return driver.InboundResponse{Status: http.StatusForbidden, Body: []byte(err.Error())}, nil
+	}
 	d.learn(a)
 	switch {
 	case a.Type == "invoke" && a.Name == "adaptiveCard/action":
@@ -380,6 +383,32 @@ func (d *Driver) HandleInbound(ctx context.Context, req driver.InboundRequest) (
 		go d.reply(a, "I bring you questions and updates from your agents. Answer a question with the buttons on its card.")
 	}
 	return driver.InboundResponse{Status: http.StatusOK}, nil
+}
+
+// ours checks that a comes from Teams or Outlook in the bot's tenant: the
+// Bot Connector signs activities of every channel and tenant the bot is in.
+// Teams always names the tenant; Outlook may not.
+func (d *Driver) ours(a activity) error {
+	if a.ChannelID != "msteams" && a.ChannelID != "outlook" {
+		return fmt.Errorf("channel %q is not Teams or Outlook", a.ChannelID)
+	}
+	tenant := ""
+	if a.Conversation != nil {
+		tenant = a.Conversation.TenantID
+	}
+	if tenant == "" && len(a.ChannelData) > 0 {
+		var cd struct {
+			Tenant struct {
+				ID string `json:"id"`
+			} `json:"tenant"`
+		}
+		_ = json.Unmarshal(a.ChannelData, &cd)
+		tenant = cd.Tenant.ID
+	}
+	if (tenant != "" || a.ChannelID == "msteams") && !strings.EqualFold(tenant, d.cfg.TenantID) {
+		return fmt.Errorf("tenant %q is not the bot's", tenant)
+	}
+	return nil
 }
 
 func header(h map[string]string, name string) string {

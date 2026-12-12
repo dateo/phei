@@ -11,6 +11,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -18,14 +19,19 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+
+	"golang.org/x/net/http/httpproxy"
 	"unicode/utf8"
 
 	"github.com/dateo/phei/pkg/driver"
@@ -86,7 +92,7 @@ type Options struct {
 	PublicURL string
 	Store     Store // nil: subscriptions are lost on restart
 	Log       *slog.Logger
-	// Client sends the pushes; nil means a client with a timeout.
+	// Client sends the pushes; nil means PushClient().
 	Client *http.Client
 	// Now is the clock, for tests.
 	Now func() time.Time
@@ -104,13 +110,108 @@ type Driver struct {
 	subs map[string]Subscription
 }
 
+// PushClient is the client pushes go out with by default. Endpoints come
+// from browsers, that is from users, so it does not follow redirects, and
+// it only connects to public addresses (checked on the address dialled,
+// after DNS). An endpoint that HTTPS_PROXY (and NO_PROXY) sends through a
+// proxy goes there instead: the proxy resolves the name, so only literal
+// addresses can be checked; the proxy decides about the rest.
+func PushClient() *http.Client {
+	proxy := httpproxy.FromEnvironment().ProxyFunc()
+	return pushClient(func(u *url.URL) (*url.URL, error) { return proxy(u) })
+}
+
+func pushClient(proxy func(*url.URL) (*url.URL, error)) *http.Client {
+	transport := func(dial func(ctx context.Context, network, addr string) (net.Conn, error), viaProxy bool) *http.Transport {
+		t := &http.Transport{
+			DialContext:         dial,
+			ForceAttemptHTTP2:   true,
+			TLSHandshakeTimeout: 10 * time.Second,
+			IdleConnTimeout:     90 * time.Second,
+		}
+		if viaProxy {
+			t.Proxy = func(r *http.Request) (*url.URL, error) { return proxy(r.URL) }
+		}
+		return t
+	}
+	guarded := &net.Dialer{Timeout: 10 * time.Second, Control: publicOnly}
+	direct := transport(guarded.DialContext, false)
+	proxied := transport((&net.Dialer{Timeout: 10 * time.Second}).DialContext, true)
+	return &http.Client{
+		Timeout: 20 * time.Second,
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			p, err := proxy(r.URL)
+			if err != nil {
+				return nil, err
+			}
+			if p == nil {
+				return direct.RoundTrip(r)
+			}
+			if ip, err := netip.ParseAddr(strings.Trim(r.URL.Hostname(), "[]")); err == nil && !isPublic(ip) {
+				return nil, fmt.Errorf("%s is not a public address", ip)
+			}
+			if strings.EqualFold(r.URL.Hostname(), "localhost") || strings.HasSuffix(strings.ToLower(r.URL.Hostname()), ".localhost") {
+				return nil, fmt.Errorf("%s is not a public address", r.URL.Hostname())
+			}
+			return proxied.RoundTrip(r)
+		}),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// notPublic are ranges netip has no predicate for that are no place for
+// a push service either.
+var notPublic = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("64:ff9b::/96"), // NAT64, may lead anywhere
+}
+
+// publicOnly refuses connections to addresses that are not public:
+// loopback, private, link-local, unspecified, multicast and the like.
+func publicOnly(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return err
+	}
+	if !isPublic(ip) {
+		return fmt.Errorf("%s is not a public address", ip)
+	}
+	return nil
+}
+
+func isPublic(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() ||
+		ip.IsUnspecified() || ip.IsMulticast() {
+		return false
+	}
+	for _, p := range notPublic {
+		if p.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
 // New loads the subscriptions of opts.Store; the keys come in Configure.
 func New(opts Options) (*Driver, error) {
 	if opts.Log == nil {
 		opts.Log = slog.New(slog.DiscardHandler)
 	}
 	if opts.Client == nil {
-		opts.Client = &http.Client{Timeout: 20 * time.Second}
+		opts.Client = PushClient()
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
@@ -195,7 +296,8 @@ func SubscriptionID(endpoint string) string {
 }
 
 // Subscribe keeps a browser's subscription for user. A browser subscribed
-// before, for whoever, now belongs to user.
+// before for someone else now belongs to user, but only with the same keys:
+// the endpoint alone does not take over another user's browser.
 func (d *Driver) Subscribe(user, endpoint, p256dh, auth, name string) (Subscription, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Scheme != "https" || u.Host == "" || len(endpoint) > 2048 {
@@ -219,7 +321,11 @@ func (d *Driver) Subscribe(user, endpoint, p256dh, auth, name string) (Subscript
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if old, ok := d.subs[s.ID]; ok && old.User == user {
+	old, ok := d.subs[s.ID]
+	if ok && old.User != user && !sameKeys(old, s) {
+		return Subscription{}, fmt.Errorf("%w: this endpoint is subscribed already", ErrInvalid)
+	}
+	if ok && old.User == user {
 		s.Created = old.Created
 	} else if len(d.listLocked(user)) >= MaxPerUser {
 		return Subscription{}, fmt.Errorf("%w: at most %d browsers per user; remove one first", ErrInvalid, MaxPerUser)
@@ -231,6 +337,15 @@ func (d *Driver) Subscribe(user, endpoint, p256dh, auth, name string) (Subscript
 	}
 	d.subs[s.ID] = s
 	return s, nil
+}
+
+// sameKeys says whether a and b were made by the same browser.
+func sameKeys(a, b Subscription) bool {
+	ap, _ := b64(a.P256dh)
+	bp, _ := b64(b.P256dh)
+	aa, _ := b64(a.Auth)
+	ba, _ := b64(b.Auth)
+	return subtle.ConstantTimeCompare(ap, bp) == 1 && subtle.ConstantTimeCompare(aa, ba) == 1
 }
 
 // b64 decodes the base64url of browsers, with or without padding.
@@ -461,7 +576,10 @@ func (d *Driver) send(ctx context.Context, s Subscription, payload []byte, ttl t
 		d.opts.Log.Info("forgot gone push subscription", "user", s.User, "id", s.ID, "service", host(s.Endpoint))
 		return fmt.Errorf("%s: %w", host(s.Endpoint), errGone)
 	default:
-		return fmt.Errorf("%s: %s: %s", host(s.Endpoint), resp.Status, strings.TrimSpace(string(msg)))
+		// What the service says stays in the debug log: the endpoint is
+		// the user's to choose, and so would be what they get to read.
+		d.opts.Log.Debug("push refused", "service", host(s.Endpoint), "status", resp.Status, "body", strings.TrimSpace(string(msg)))
+		return fmt.Errorf("%s: %s", host(s.Endpoint), resp.Status)
 	}
 }
 

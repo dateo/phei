@@ -4,7 +4,7 @@ title: "Teams and Outlook"
 description: "The Microsoft plugin: Adaptive Cards in Teams and Actionable Messages in Outlook through one Azure Bot, with the setup from app registration to phei's config."
 tags: [channel, teams, outlook, azure, plugin]
 status: stable
-timestamp: "2026-11-27T14:09:54Z"
+timestamp: "2026-12-11T17:00:00Z"
 generated: {by: "human:czeumer", at: "2026-11-27T14:09:54Z"}
 sources:
   - drivers/microsoft/driver.go
@@ -25,8 +25,9 @@ The `microsoft` plugin (`phei-driver-microsoft`) serves two channels:
 
 Both use **one Azure Bot**. Card buttons are Universal Actions (`Action.Execute`), so clicks
 from Teams *and* Outlook arrive at the bot's messaging endpoint, which is phei's
-`/inbound/teams/messages`. phei checks the Bot Framework token on every request, then applies
-the answer. The card the user clicked then shows the outcome, including "already answered by
+`/inbound/teams/messages`. phei checks the Bot Framework token on every request, takes only
+activities from Teams (`msteams`) and Outlook of the configured `tenant_id`, then applies the
+answer. Links in text from agents show as text, not as links with a text of the agent's choosing. The card the user clicked then shows the outcome, including "already answered by
 bob via inbox".
 
 People are identified by their **Entra object id** in both clients. A user's `teams` address
@@ -150,6 +151,9 @@ Optional settings:
 - **`403 … ForbiddenOperationException` on delivery**: the app is not installed for that user (step 3).
 - **`401` on `/inbound/teams/messages`**: the token didn't check out. Typical causes are a
   wrong `app_id`, a bot that isn't single tenant, or a clock that is far off.
+- **`403` on `/inbound/teams/messages`**: the activity came from another Bot Framework channel
+  (Web Chat, Direct Line, …) or from a tenant other than `tenant_id`. phei takes only Teams and
+  Outlook in your tenant.
 - **The card in Outlook has no buttons**: the provider isn't approved yet, `originator_id` is
   missing, or the sender doesn't match the registration. The mail still carries the
   "Answer in phei" link.

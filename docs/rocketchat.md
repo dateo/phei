@@ -4,7 +4,7 @@ title: "Rocket.Chat"
 description: "The Rocket.Chat plugin: direct messages from a bot user, answers by reply, why there are no buttons, and how to set it up."
 tags: [channel, rocketchat, plugin]
 status: stable
-timestamp: "2026-11-27T14:42:15Z"
+timestamp: "2026-12-11T17:00:00Z"
 generated: {by: "human:czeumer", at: "2026-11-27T14:42:15Z"}
 sources:
   - drivers/rocketchat/driver.go
@@ -33,6 +33,10 @@ reply, it says why in the thread, for example "answer with the number of one of:
 2. Production". Once a question is settled, its message changes to "✅ Answered by alice via
 teams: Production", whichever channel the answer came from. Every question also links to
 phei's web inbox ("Answer in phei").
+
+Text from agents can't mention anyone (`@all`, `@here`, `@bob`) or make a link with a text of
+its choosing: phei breaks both with a zero-width space. A reply in a thread counts for the
+question phei's own marker at the end of the message names, whatever an agent wrote above it.
 
 Replies arrive over Rocket.Chat's realtime API on a connection the plugin opens to the server.
 Rocket.Chat doesn't need to reach phei, so phei needs no public URL for it.
@@ -75,7 +79,10 @@ version and in every client. A small Rocket.Chat App could add buttons later.
    ```
 
 phei then logs `plugin loaded plugin=rocketchat`. A reply only counts when it comes from the
-username configured as the user's `rocketchat` address.
+username configured as the user's `rocketchat` address. Usernames can be changed and later
+taken by someone else: if your server lets users rename themselves, an account renamed to a
+configured address can answer for that user. Turn off `Accounts_AllowUsernameChange`, or update
+the addresses when someone leaves.
 
 Rocket.Chat is usually self-hosted, so the channel counts as **secure**: questions an agent
 marks sensitive are sent there in full.

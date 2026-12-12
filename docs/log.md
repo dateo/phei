@@ -13,6 +13,11 @@
 * **Update**: README: limits on a question's size (prompt 32 KiB, schema 64 KiB, surface 256 KiB, 50 options of 1 KiB) and on undelivered messages (100 per session); every response carries a Content-Security-Policy, `X-Frame-Options`, `nosniff` and `no-referrer`.
 * **Update**: [Agent teams](agent-teams.md): who acts as the human, and that `from_human` messages come only from the human's own credentials.
 * **Update**: [Docker](docker.md): a second token under `admin_sha256` for yourself.
+* **Update**: README: plugins get only the base variables (`PATH`, `HOME`, certificates, proxies, …) and those their config names in `*_env` keys, not phei's whole environment; drivers must take environment names from their config. Answers may name only the plugin's own channels as `Channel` and `IdentityKey`. The echo example needs `secret_env` and is no longer in `phei.example.yaml`. The `log` driver writes `[sensitive]` for sensitive questions.
+* **Update**: [Mail](mail.md): only the topmost `Authentication-Results` header counts, with `dmarc=pass` for the `From` domain; a warning without `trusted_authserv_id`.
+* **Update**: [Web Push](webpush.md): only public addresses and no redirects; `HTTPS_PROXY`/`NO_PROXY` are honoured; a browser moves to another user only with its keys; refusals carry no body.
+* **Update**: [Teams and Outlook](microsoft.md): only `msteams` and `outlook` activities of the configured tenant; links in agent text are broken.
+* **Update**: [Matrix](matrix.md): unencrypted events in encrypted rooms are ignored. [Matrix](matrix.md), [Slack](slack.md), [Rocket.Chat](rocketchat.md): a reply counts for phei's own (last) marker. [Rocket.Chat](rocketchat.md): agent links are broken; renamed usernames.
 * **Update**: Dependencies: Go 1.27.5, current Go modules and CI actions. The pages name no Go or action versions, so none changed; the [Docker](docker.md) image still builds from `golang:1.27-trixie`, which now carries Go 1.27.5.
 
 ## 2026-12-09

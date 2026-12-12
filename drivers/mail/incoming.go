@@ -143,15 +143,31 @@ func (d *Driver) questionOf(in incoming) (string, bool) {
 	return "", false
 }
 
-var dmarcPass = regexp.MustCompile(`(?i)(^|[\s;])dmarc\s*=\s*pass\b`)
+var (
+	dmarcPass  = regexp.MustCompile(`(?i)^dmarc\s*=\s*pass\b`)
+	headerFrom = regexp.MustCompile(`(?i)(^|\s)header\.from\s*=\s*"?([^\s";]+)`)
+	comment    = regexp.MustCompile(`\([^()]*\)`)
+)
 
-// authenticated says whether a header of the server servID found the
-// sender's domain to pass DMARC.
-func authenticated(results []string, servID string) bool {
-	for _, r := range results {
-		id, rest, _ := strings.Cut(r, ";")
-		f := strings.Fields(id)
-		if len(f) > 0 && strings.EqualFold(f[0], servID) && dmarcPass.MatchString(rest) {
+// authenticated says whether the topmost Authentication-Results header,
+// the one the receiving server prepended, is of the server servID and
+// found the domain of from to pass DMARC. Headers further down may come
+// from the sender, who can write anything there.
+func authenticated(results []string, servID, from string) bool {
+	if len(results) == 0 {
+		return false
+	}
+	id, rest, _ := strings.Cut(results[0], ";")
+	if f := strings.Fields(id); len(f) == 0 || !strings.EqualFold(f[0], servID) {
+		return false
+	}
+	_, domain := splitAddr(from)
+	for _, r := range strings.Split(comment.ReplaceAllString(rest, " "), ";") {
+		r = strings.TrimSpace(r)
+		if !dmarcPass.MatchString(r) {
+			continue
+		}
+		if m := headerFrom.FindStringSubmatch(r); m != nil && strings.EqualFold(m[2], domain) {
 			return true
 		}
 	}

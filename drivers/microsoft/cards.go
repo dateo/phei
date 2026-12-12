@@ -66,12 +66,17 @@ func newCard(body []any, actions []any) card {
 }
 
 func text(s string, opts ...string) card {
-	t := card{"type": "TextBlock", "text": s, "wrap": true}
+	t := card{"type": "TextBlock", "text": noLinks(s), "wrap": true}
 	for i := 0; i+1 < len(opts); i += 2 {
 		t[opts[i]] = opts[i+1]
 	}
 	return t
 }
+
+// noLinks keeps text from agents from making a link with a text of its
+// choosing: a TextBlock renders [text](url), and a zero-width space
+// between ] and ( breaks it.
+func noLinks(s string) string { return strings.ReplaceAll(s, "](", "]\u200b(") }
 
 func subtle(s string) card {
 	t := text(s, "size", "Small")
