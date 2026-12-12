@@ -2,6 +2,7 @@
 
 ## 2026-12-12
 
+* **New**: README: `POST /api/reports` sends the user a finished notice (one notification, as at a run's end) under the session `phei-report-<source>`, for services such as marathon's weekly token summary. Admin only.
 * **New**: [Agent teams](agent-teams.md): A/B comparisons. `team_spawn` takes `compare_tiers` (2 or 3 different tiers): the same task starts once per tier with the same check (`done_when` required), the tasks share a `compare` id and the answer lists them in `tasks`.
 * **New**: [Agent teams](agent-teams.md): circuit breakers. A task stops when its sessions' context was compacted 3 times or one command failed 4 times, with or without a budget: the delegator is told and the human asked. `POST /api/teams/tasks/{id}/usage` takes `compactions` and `failing`; `team_task resume` lets the task go on.
 * **New**: [Agent teams](agent-teams.md): token budgets for tasks. `team_task delegate` and `team_spawn` take a `budget`; `POST /api/teams/tasks/{id}/usage` records what a task used, warns its delegator at 80 % and stops it at 100 %, asking the human to raise the budget, cancel the task or leave it to the leader. `team_task budget` and `POST /api/teams/tasks/{id}/budget` raise it.
