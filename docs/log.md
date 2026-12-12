@@ -19,6 +19,11 @@
 * **Update**: [Teams and Outlook](microsoft.md): only `msteams` and `outlook` activities of the configured tenant; links in agent text are broken.
 * **Update**: [Matrix](matrix.md): unencrypted events in encrypted rooms are ignored. [Matrix](matrix.md), [Slack](slack.md), [Rocket.Chat](rocketchat.md): a reply counts for phei's own (last) marker. [Rocket.Chat](rocketchat.md): agent links are broken; renamed usernames.
 * **Update**: Dependencies: Go 1.27.5, current Go modules and CI actions. The pages name no Go or action versions, so none changed; the [Docker](docker.md) image still builds from `golang:1.27-trixie`, which now carries Go 1.27.5.
+* **Update**: README: an MCP session belongs to the token that started it; another token of the same user gets `403`, and only that token revives it after a restart. Sessions recorded before this change are not revived once.
+* **Update**: [Rocket.Chat](rocketchat.md): an address may be `id:<user id>`, which a username change cannot take over; recommended over the username.
+* **Update**: [Agent teams](agent-teams.md): a worker's session id is `w-<name>@<user>` (was `w-<user>-<name>`, which two users could share); workers join as new members once after the update.
+* **Update**: README, `phei.example.yaml`: `oidc.require_verified_email` takes only logins whose ID token says `email_verified: true`; recommended for Google and Keycloak.
+* **Update**: README, `phei.example.yaml`, [Docker](docker.md): `secret_env` reads the secret from an environment variable instead of the file.
 
 ## 2026-12-09
 

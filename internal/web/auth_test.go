@@ -100,6 +100,7 @@ type authEnv struct {
 	srv *httptest.Server
 	idp *idp
 	tok *tokens.Manager
+	cfg *config.Config
 }
 
 func startAuth(t *testing.T) *authEnv {
@@ -130,7 +131,7 @@ func startAuth(t *testing.T) *authEnv {
 	t.Cleanup(srv.Close)
 	cfg.PublicURL = srv.URL
 	ws.oidc.redirect = srv.URL + "/auth/callback"
-	return &authEnv{t: t, srv: srv, idp: p, tok: tok}
+	return &authEnv{t: t, srv: srv, idp: p, tok: tok, cfg: cfg}
 }
 
 var noRedirect = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -252,6 +253,29 @@ func TestOIDCLogin(t *testing.T) {
 	}
 	if got := safeNext("//evil.example.com"); got != "/" {
 		t.Fatalf("open redirect: %s", got)
+	}
+}
+
+func TestOIDCRequireVerifiedEmail(t *testing.T) {
+	e := startAuth(t)
+	verified := func(v *bool) func(url.Values, *grant) { return func(_ url.Values, g *grant) { g.verified = v } }
+	yes, no := true, false
+	// By default a token without email_verified logs in (Entra ID).
+	resp := e.login("alice@example.com", nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("default, no claim: %d", resp.StatusCode)
+	}
+	e.cfg.OIDC.RequireVerifiedEmail = true
+	for name, c := range map[string]struct {
+		v    *bool
+		code int
+	}{"no claim": {nil, http.StatusForbidden}, "unverified": {&no, http.StatusForbidden}, "verified": {&yes, http.StatusOK}} {
+		resp := e.login("alice@example.com", verified(c.v))
+		resp.Body.Close()
+		if resp.StatusCode != c.code {
+			t.Errorf("required, %s: %d (want %d)", name, resp.StatusCode, c.code)
+		}
 	}
 }
 

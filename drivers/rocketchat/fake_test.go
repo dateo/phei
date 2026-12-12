@@ -70,6 +70,15 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/api/v1/dm.create":
 		fmt.Fprintf(w, `{"room":{"_id":"dm-%s","rid":"dm-%s","t":"d"},"success":true}`, body["username"], body["username"])
+	case "/api/v1/users.info":
+		id := r.URL.Query().Get("userId")
+		name, ok := strings.CutSuffix(id, "-id")
+		if !ok {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"success":false,"error":"User not found."}`)
+			return
+		}
+		fmt.Fprintf(w, `{"user":{"_id":%q,"username":%q},"success":true}`, id, name)
 	case "/api/v1/chat.sendMessage":
 		m := body["message"].(map[string]any)
 		f.mu.Lock()

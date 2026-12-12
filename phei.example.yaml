@@ -10,6 +10,9 @@ public_url: https://phei.example.org
 # Signs answer links and inbox logins. Leave empty to get a random one per
 # start (links then die with the process).
 secret: change-me
+# Or read it from an environment variable, so this file need not hold it
+# (not together with secret):
+# secret_env: PHEI_SECRET
 # phei-driver-<name> binaries; watched and hot-reloaded. Only plugins with a
 # section under drivers: start (`name: {}` runs one on its defaults).
 # Relative paths are relative to this file.
@@ -43,6 +46,10 @@ defaults:
 #   client_id: 00000000-0000-0000-0000-000000000000
 #   client_secret_env: PHEI_OIDC_SECRET
 #   claim: email          # the ID token claim matched against users[].oidc
+#   # Only logins whose ID token says email_verified: true (claim email).
+#   # Recommended for providers that send it (Google, Keycloak); Entra ID
+#   # does not, so leave it off there.
+#   require_verified_email: true
 #   name: Microsoft       # "Log in with Microsoft"
 
 users:

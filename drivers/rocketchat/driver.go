@@ -41,7 +41,8 @@ type Driver struct {
 	rt   *realtime
 
 	mu        sync.Mutex
-	rooms     map[string]string     // username → DM room
+	rooms     map[string]string     // address → DM room
+	byUserID  map[string]bool       // users whose address is their user id
 	dms       map[string]bool       // rooms that are our DMs
 	questions map[string]*question  // question message id → question
 	byID      map[string]*question  // question id → question
@@ -95,7 +96,7 @@ func (d *Driver) Configure(_ context.Context, raw json.RawMessage) error {
 	d.rest = &rest{http: hc, base: c.ServerURL, userID: c.UserID, token: c.Token}
 	d.rt = &realtime{url: wsURL(c.ServerURL), token: c.Token, idle: 90 * time.Second}
 	if d.rooms == nil {
-		d.rooms, d.dms = map[string]string{}, map[string]bool{}
+		d.rooms, d.dms, d.byUserID = map[string]string{}, map[string]bool{}, map[string]bool{}
 		d.questions, d.byID = map[string]*question{}, map[string]*question{}
 		d.pending, d.seen = map[string]pendingAns{}, map[string]time.Time{}
 	}
@@ -113,26 +114,60 @@ func parseRef(s string) (rid, msgID, item string, err error) {
 	return p[0], p[1], p[2], nil
 }
 
-func (d *Driver) room(ctx context.Context, username string) (string, error) {
+// An address is a username, or "id:" and a user id. A username can be
+// changed by its user, and someone else can then take it; a user id cannot.
+const idPrefix = "id:"
+
+// room is the DM with the person at addr. For a user id it looks up their
+// username, since dm.create takes only usernames, and marks their replies
+// to be named by the id (see identity).
+func (d *Driver) room(ctx context.Context, addr string) (string, error) {
 	d.mu.Lock()
-	rid := d.rooms[username]
+	rid := d.rooms[addr]
 	d.mu.Unlock()
 	if rid != "" {
 		return rid, nil
+	}
+	username := addr
+	userID, byID := strings.CutPrefix(addr, idPrefix)
+	if byID {
+		var err error
+		if username, err = d.rest.username(ctx, userID); err != nil {
+			return "", fmt.Errorf("rocketchat: look up user %s: %w", userID, err)
+		}
 	}
 	rid, err := d.rest.dm(ctx, username)
 	if err != nil {
 		return "", fmt.Errorf("rocketchat: open a DM with %s: %w", username, err)
 	}
 	d.mu.Lock()
-	d.rooms[username], d.dms[rid] = rid, true
+	d.rooms[addr], d.dms[rid] = rid, true
+	if byID {
+		d.byUserID[userID] = true
+	}
 	d.mu.Unlock()
 	return rid, nil
 }
 
+// identity names the author of a reply to phei as their address does: by
+// user id for someone phei reaches by id, else by username. phei learns
+// who that is when it sends them something, so until then (after a
+// restart) a reply of theirs is named by username and does not count.
+func (d *Driver) identity(u rcUser) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	switch {
+	case d.byUserID[u.ID]:
+		return idPrefix + u.ID
+	case strings.HasPrefix(u.Username, idPrefix): // a username posing as an id
+		return ""
+	}
+	return u.Username
+}
+
 func (d *Driver) Deliver(ctx context.Context, del driver.Delivery) (string, error) {
 	if del.Recipient == "" {
-		return "", errors.New("rocketchat: the user has no rocketchat address (username)")
+		return "", errors.New("rocketchat: the user has no rocketchat address (username or id:<user id>)")
 	}
 	rid, err := d.room(ctx, del.Recipient)
 	if err != nil {
@@ -266,9 +301,7 @@ func (d *Driver) onMessage(ctx context.Context, m rcMessage) {
 	ch := d.answers
 	d.mu.Unlock()
 	select {
-	// The address is the username, which the server may let people change
-	// and reuse; see docs/rocketchat.md.
-	case ch <- driver.Answer{QuestionID: qid, Identity: m.U.Username, Text: m.Msg, Token: tok}:
+	case ch <- driver.Answer{QuestionID: qid, Identity: d.identity(m.U), Text: m.Msg, Token: tok}:
 	case <-ctx.Done():
 	}
 }

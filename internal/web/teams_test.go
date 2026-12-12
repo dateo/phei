@@ -113,7 +113,7 @@ func TestTeamOverMCP(t *testing.T) {
 	if code != http.StatusOK || next["id"] != task["id"] {
 		t.Fatalf("next: %d %v", code, next)
 	}
-	if code, _ := api(t, http.MethodPost, srv.URL+"/api/teams/workers/w-bob-box1/next", "tok-alice", nil); code != http.StatusNotFound {
+	if code, _ := api(t, http.MethodPost, srv.URL+"/api/teams/workers/w-box1@bob/next", "tok-alice", nil); code != http.StatusNotFound {
 		t.Fatalf("someone else's worker: %d", code)
 	}
 	code, done := api(t, http.MethodPost, srv.URL+"/api/teams/tasks/"+task["id"].(string)+"/complete", "tok-alice",
@@ -441,5 +441,23 @@ func TestHookSessionKeepsItsToken(t *testing.T) {
 	}
 	if code := hook("tok-alice", "SessionEnd", ""); code != http.StatusOK {
 		t.Fatalf("own token: %d", code)
+	}
+}
+
+// Worker session ids name one user and worker: user a's worker b-x and user
+// a-b's worker x are not the same session, and neither user owns the
+// other's.
+func TestWorkerSessionsOfUsersDoNotCollide(t *testing.T) {
+	ax, abx := workerSession("a", "b-x"), workerSession("a-b", "x")
+	if ax == abx {
+		t.Fatalf("both are %s", ax)
+	}
+	for _, c := range []struct {
+		sid, user string
+		want      bool
+	}{{ax, "a", true}, {ax, "a-b", false}, {abx, "a-b", true}, {abx, "a", false}, {workerSession("a@b", "x"), "a@b", true}, {"w-x@a/../b", "a", false}} {
+		if got := isWorkerOf(c.sid, c.user); got != c.want {
+			t.Errorf("isWorkerOf(%q, %q) = %v", c.sid, c.user, got)
+		}
 	}
 }
