@@ -335,6 +335,9 @@ func serve(ctx context.Context, cfgPath string, stdio bool, user, listen string)
 	cc := hooks.NewClaudeCode(b, set, log)
 	cc.SetTeams(tm)
 	httpSrv.SetHooks(cc)
+	cx := hooks.NewCodex(b, set, log)
+	cx.SetTeams(tm)
+	httpSrv.SetCodexHooks(cx)
 
 	// Web push keeps its key pair next to the state file, which is
 	// writable where the config may not be (a container), else next to
