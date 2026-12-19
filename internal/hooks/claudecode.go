@@ -32,6 +32,7 @@ type ClaudeCode struct {
 	settings *settings.Manager // nil: everyone has the default mode
 	teams    *teams.Manager    // nil: no teams
 	log      *slog.Logger
+	d        dialect
 
 	// MaxWait caps how long a hook waits for the human; Poll is how often
 	// it looks for their messages meanwhile.
@@ -71,7 +72,17 @@ func (s *ccSession) answeredElsewhere() {
 
 // NewClaudeCode returns the handler.
 func NewClaudeCode(b *broker.Broker, set *settings.Manager, log *slog.Logger) *ClaudeCode {
-	return &ClaudeCode{b: b, settings: set, log: log, MaxWait: time.Hour, Poll: time.Second, sessions: map[string]*ccSession{}}
+	return newHandler(b, set, log, claudeDialect)
+}
+
+// NewCodex returns the handler for Codex's hook events, which have Claude
+// Code's shape.
+func NewCodex(b *broker.Broker, set *settings.Manager, log *slog.Logger) *ClaudeCode {
+	return newHandler(b, set, log, codexDialect)
+}
+
+func newHandler(b *broker.Broker, set *settings.Manager, log *slog.Logger, d dialect) *ClaudeCode {
+	return &ClaudeCode{b: b, settings: set, log: log, d: d, MaxWait: time.Hour, Poll: time.Second, sessions: map[string]*ccSession{}}
 }
 
 // SetTeams wires agent teams.
@@ -114,12 +125,12 @@ type input struct {
 }
 
 // agent is the session's agent name: $PHEI_AGENT as `phei hook` sends it,
-// so one user's Claude Codes can be told apart, else claude-code.
-func (in input) agent() string {
+// so one user's agents can be told apart, else the dialect's default.
+func (in input) agent(def string) string {
 	if broker.AgentName.MatchString(in.Phei.Agent) {
 		return in.Phei.Agent
 	}
-	return "claude-code"
+	return def
 }
 
 // headless is a session nobody watches: a worker's. A session the team
@@ -140,7 +151,7 @@ func (h *ClaudeCode) Handle(ctx context.Context, principal string, body []byte, 
 	if wait <= 0 || wait > h.MaxWait {
 		wait = h.MaxWait
 	}
-	sid := "cc-" + in.SessionID
+	sid := h.d.sidPrefix + in.SessionID
 	// The token that opened the session keeps it: another agent's token
 	// cannot end it, or tie it to its own Claude process to act as it.
 	if err := h.b.BindCredential(sid, principal, broker.CredentialFrom(ctx)); err != nil {
@@ -159,7 +170,7 @@ func (h *ClaudeCode) Handle(ctx context.Context, principal string, body []byte, 
 		h.b.CloseSession(sid)
 		return nil, nil
 	}
-	if _, err := h.b.OpenSession(sid, principal, in.agent()); err != nil {
+	if _, err := h.b.OpenSession(sid, principal, in.agent(h.d.agent)); err != nil {
 		return nil, err
 	}
 	s := h.session(sid)
@@ -314,7 +325,7 @@ func (h *ClaudeCode) promptSubmit(ctx context.Context, sid string, s *ccSession,
 		_, _ = h.b.EndRun(ctx, sid, s.run, broker.RunCancelled, "Interrupted at the terminal.")
 	}
 	project := filepath.Base(in.Cwd)
-	r, err := h.b.StartRun(ctx, sid, clip(project+": "+firstLine(in.Prompt), 100), "Claude Code in "+in.Cwd, "")
+	r, err := h.b.StartRun(ctx, sid, clip(project+": "+firstLine(in.Prompt), 100), h.d.label+" in "+in.Cwd, "")
 	if err != nil {
 		return nil, err
 	}
@@ -385,7 +396,7 @@ func (h *ClaudeCode) permission(ctx context.Context, principal, sid string, s *c
 		return h.claudeQuestion(ctx, sid, s, in, wait, urgency)
 	}
 	got, err := h.askThrough(ctx, sid, s, broker.AskRequest{
-		Prompt:    fmt.Sprintf("Claude Code wants to %s (in %s). Allow it?", describe(in.ToolName, in.ToolInput), filepath.Base(in.Cwd)),
+		Prompt:    fmt.Sprintf("%s wants to %s (in %s). Allow it?", h.d.label, describe(in.ToolName, in.ToolInput), filepath.Base(in.Cwd)),
 		Kind:      driver.KindConfirm,
 		Timeout:   wait,
 		Urgency:   urgency,
@@ -605,7 +616,7 @@ func (h *ClaudeCode) goOn(ctx context.Context, sid, run string, n news) map[stri
 		what = clip(n.human[len(n.human)-1], 200)
 	}
 	_, _ = h.b.Progress(ctx, sid, run, "Going on with: "+what, "", 0)
-	return withContext("Stop", n.text())
+	return h.d.continueTurn(n.text())
 }
 
 func (h *ClaudeCode) end(ctx context.Context, sid string, s *ccSession, status, summary string) {
