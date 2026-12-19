@@ -398,7 +398,9 @@ Codex endpoint answers 404; the hook then prints nothing and Codex goes on.
 - Teams and tasks survive phei restarts; what phei knows about pressure and
   activity is rebuilt as agents report again.
 - Loops: an agent continues a finished turn for messages from peers at most
-  eight times in a row in Claude Code; keep messages for things that matter.
+  eight times in a row. Claude Code stops itself after eight; Codex has no such
+  limit, so phei enforces the same eight for Codex (the ninth Stop ends the turn,
+  and what is queued arrives with the next one). Keep messages for things that matter.
 
 # Citations
 

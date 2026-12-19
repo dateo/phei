@@ -50,6 +50,7 @@ type ccSession struct {
 	stop     bool   // the human (or the team leader) asked to stop this turn
 	stopBy   string // who asked
 	tools    int    // tool calls this turn
+	goneOn   int    // Stop hooks in a row that continued the turn, until the next prompt
 	started  time.Time
 	activity string // what the last tool call did
 	// release ends the wait of a permission prompt asked through phei, once
@@ -178,6 +179,11 @@ func (h *ClaudeCode) Handle(ctx context.Context, principal string, body []byte, 
 	switch in.Event {
 	case "PostToolUse", "Stop", "UserPromptSubmit":
 		s.answeredElsewhere()
+	}
+	if in.Event == "UserPromptSubmit" {
+		s.mu.Lock()
+		s.goneOn = 0
+		s.mu.Unlock()
 	}
 	switch in.Event {
 	case "SessionStart":
@@ -550,7 +556,12 @@ func (h *ClaudeCode) stop(ctx context.Context, principal, sid string, s *ccSessi
 		return nil, nil
 	}
 	last := clip(strings.TrimSpace(in.LastAssistantMessage), 1500)
-	n := h.take(sid, s.run)
+	// At the cap the turn ends and what is queued waits for the next one.
+	capped := h.d.maxContinues > 0 && s.goneOn >= h.d.maxContinues
+	var n news
+	if !capped {
+		n = h.take(sid, s.run)
+	}
 	if n.stopBy != "" {
 		s.stop, s.stopBy = true, n.stopBy
 	}
@@ -559,11 +570,12 @@ func (h *ClaudeCode) stop(ctx context.Context, principal, sid string, s *ccSessi
 		h.end(ctx, sid, s, broker.RunCancelled, "Stopped as "+strings.ToLower(s.stopBy[:1])+s.stopBy[1:]+" asked. "+last)
 	case n.any(): // sent while Claude wrote its answer
 		out := h.goOn(ctx, sid, s.run, n)
+		s.goneOn++
 		s.mu.Unlock()
 		return out, nil
 	case len(in.BackgroundTasks) > 0:
 		_, _ = h.b.Progress(ctx, sid, s.run, "Waiting for background work: "+in.BackgroundTasks[0].Description, "", 0)
-	case in.headless() || h.mode(principal) != settings.ModePhei:
+	case capped || in.headless() || h.mode(principal) != settings.ModePhei:
 		h.end(ctx, sid, s, broker.RunSuccess, last)
 	default:
 		run := s.run
@@ -572,6 +584,9 @@ func (h *ClaudeCode) stop(ctx context.Context, principal, sid string, s *ccSessi
 		s.mu.Lock()
 		if done && s.run == run {
 			h.end(context.WithoutCancel(ctx), sid, s, broker.RunSuccess, last)
+		}
+		if out != nil {
+			s.goneOn++
 		}
 		s.mu.Unlock()
 		return out, nil
@@ -621,7 +636,7 @@ func (h *ClaudeCode) goOn(ctx context.Context, sid, run string, n news) map[stri
 
 func (h *ClaudeCode) end(ctx context.Context, sid string, s *ccSession, status, summary string) {
 	if _, err := h.b.EndRun(ctx, sid, s.run, status, summary); err != nil {
-		h.log.Debug("claude code hook: end run", "run", s.run, "err", err)
+		h.log.Debug(h.d.label+" hook: end run", "run", s.run, "err", err)
 	}
 	s.run, s.stop, s.stopBy = "", false, ""
 }

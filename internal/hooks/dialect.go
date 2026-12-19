@@ -8,6 +8,10 @@ type dialect struct {
 	agent     string // the session's agent name unless $PHEI_AGENT sets one
 	// continueTurn is the Stop hook's output that has the agent go on with text.
 	continueTurn func(text string) map[string]any
+	// maxContinues caps how many Stop hooks in a row may continue the turn, 0
+	// for no cap of phei's: Claude Code stops itself after eight, Codex does
+	// not, and two agents answering each other would never end.
+	maxContinues int
 }
 
 var claudeDialect = dialect{
@@ -21,4 +25,5 @@ var claudeDialect = dialect{
 var codexDialect = dialect{
 	label: "Codex", sidPrefix: "cx-", agent: "codex",
 	continueTurn: func(text string) map[string]any { return map[string]any{"decision": "block", "reason": text} },
+	maxContinues: 8, // what Claude Code allows
 }

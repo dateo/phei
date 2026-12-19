@@ -146,3 +146,54 @@ func TestCodexJoinsTeamFromEnv(t *testing.T) {
 		t.Fatalf("team: %+v", team)
 	}
 }
+
+// stopWithNews sends the run a prompt and stops the turn, so Stop has news to
+// continue with.
+func stopWithNews(f *fixture, run string) map[string]any {
+	f.t.Helper()
+	f.send(run, broker.MsgPrompt, "one more thing")
+	return f.event("Stop", map[string]any{"last_assistant_message": "Done."}, 0)
+}
+
+// TestCodexStopContinuationsCapped: Codex has no cap of its own, so phei ends
+// the turn after eight continuations in a row, as Claude Code does itself.
+func TestCodexStopContinuationsCapped(t *testing.T) {
+	f := setupCodex(t, settings.ModeLocal)
+	run := f.startTurn("Answer the team")
+	for i := 1; i <= 8; i++ {
+		if out := stopWithNews(f, run); out["decision"] != "block" {
+			t.Fatalf("stop %d: %v", i, out)
+		}
+	}
+	if out := stopWithNews(f, run); out != nil {
+		t.Fatalf("stop 9: %v", out)
+	}
+}
+
+// TestCodexStopCapResetsOnPrompt: a new prompt starts the count again.
+func TestCodexStopCapResetsOnPrompt(t *testing.T) {
+	f := setupCodex(t, settings.ModeLocal)
+	run := f.startTurn("Answer the team")
+	for i := 0; i < 8; i++ {
+		stopWithNews(f, run)
+	}
+	if out := stopWithNews(f, run); out != nil {
+		t.Fatalf("capped stop: %v", out)
+	}
+	run = f.startTurn("and again")
+	if out := stopWithNews(f, run); out["decision"] != "block" {
+		t.Fatalf("stop after the prompt: %v", out)
+	}
+}
+
+// TestClaudeStopNotCappedByPhei: Claude Code stops itself after eight, so phei
+// keeps its hands off.
+func TestClaudeStopNotCappedByPhei(t *testing.T) {
+	f := setup(t, settings.ModeLocal)
+	run := f.startTurn("Answer the team")
+	for i := 1; i <= 9; i++ {
+		if out := stopWithNews(f, run); hookContext(out) == "" {
+			t.Fatalf("stop %d: %v", i, out)
+		}
+	}
+}
