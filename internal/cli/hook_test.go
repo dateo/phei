@@ -111,7 +111,7 @@ func TestHookSendsProc(t *testing.T) {
 	}
 }
 
-// hookServer records the path of the last request and answers with answer.
+// hookServer records the paths of all requests and answers with answer.
 func hookServer(t *testing.T, status int, answer string) (*httptest.Server, *[]string) {
 	t.Helper()
 	var paths []string
@@ -164,6 +164,7 @@ func TestHookUnknownAgent(t *testing.T) {
 	r, w, _ := os.Pipe()
 	old := os.Stderr
 	os.Stderr = w
+	t.Cleanup(func() { os.Stderr = old })
 	out := runHookCmd(t, "--agent", "foo")
 	os.Stderr = old
 	_ = w.Close()

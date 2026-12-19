@@ -29,11 +29,12 @@ func hookCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "hook",
 		Short: "Forward a Claude Code or Codex hook event to phei, as a command hook",
-		Long: "Reads a hook event of Claude Code or Codex from stdin, hands it to phei and prints phei's\n" +
-			"answer for the agent (--agent codex for Codex). phei reports each turn as a run, passes on your messages, stops Claude when\n" +
-			"you ask, and, while your question mode is \"phei\", answers permission prompts and continues\n" +
-			"finished turns from your phone. The claude-plugin/ directory wires it up.\n\n" +
-			"It never fails the hook: when phei can't be reached, Claude Code goes on as without it,\n" +
+		Long: "Reads a hook event of Claude Code or Codex from stdin, hands it to phei and prints\n" +
+			"phei's answer for the agent (--agent codex for Codex). phei reports each turn as a run,\n" +
+			"passes on your messages, stops the agent when you ask, and, while your question mode is\n" +
+			"\"phei\", answers permission prompts and continues finished turns from your phone. The\n" +
+			"claude-plugin/ directory wires it up for Claude Code.\n\n" +
+			"It never fails the hook: when phei can't be reached, the agent goes on as without it,\n" +
 			"and the problem goes to stderr. The server and token come from the plugin's settings\n" +
 			"($" + envPluginURL + ", $" + envPluginToken + "), else as for the other commands.",
 		RunE: func(cmd *cobra.Command, _ []string) error {

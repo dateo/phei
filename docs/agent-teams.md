@@ -390,6 +390,15 @@ question tool of its own, so it asks you through the `ask_user` MCP tool, and
 `await_answer` and `cancel_question` work as for Claude Code. A phei without the
 Codex endpoint answers 404; the hook then prints nothing and Codex goes on.
 
+Codex's hook finds the server and token without the Claude Code plugin's
+`CLAUDE_PLUGIN_OPTION_*` settings: the server is `--url`, else `$PHEI_URL`, else
+`PHEI_URL` in `./.env`, else `http://127.0.0.1:7777`; the token is `--token-file`,
+else `$PHEI_TOKEN`, else `PHEI_TOKEN` in `./.env`. Set them in the environment
+Codex runs in (`phei team` workers get them already).
+
+Codex has no `StopFailure` hook, so phei doesn't see a rate-limited Codex session:
+its tasks are not handed back automatically, and it is not marked limited.
+
 ## Limits
 
 - A Claude Code session waiting at its prompt can't be pushed into: it gets

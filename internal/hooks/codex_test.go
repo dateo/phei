@@ -46,8 +46,12 @@ func TestCodexMessagesArriveAsContext(t *testing.T) {
 	f := setupCodex(t, settings.ModeLocal)
 	run := f.startTurn("Refactor the cart")
 	f.send(run, broker.MsgPrompt, "also update the docs")
-	if got := hookContext(f.event("PreToolUse", bash("make"), 0)); !strings.Contains(got, "also update the docs") {
+	out := f.event("PreToolUse", bash("make"), 0)
+	if got := hookContext(out); !strings.Contains(got, "also update the docs") {
 		t.Fatalf("context: %q", got)
+	}
+	if hso, _ := out["hookSpecificOutput"].(map[string]any); hso["hookEventName"] != "PreToolUse" {
+		t.Fatalf("event name: %v", out)
 	}
 }
 
