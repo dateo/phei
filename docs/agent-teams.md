@@ -12,6 +12,7 @@ sources:
   - internal/teams/spawn.go
   - internal/cli/team.go
   - examples/worker/
+  - examples/codex-hooks.json
 ---
 
 # Agent teams
@@ -379,6 +380,15 @@ The runs of sessions that are members of a team then skip that route; the
 inbox still lists them. Questions are not runs: what a team asks you (a spawn
 approval, a question the leader forwards, the leader's own) still comes.
 Without the option, a route gets team runs as before.
+
+## Codex
+
+Codex sessions join teams like Claude Code ones. `phei hook --agent codex` forwards
+Codex's hook events to phei's `/api/hooks/codex`; [examples/codex-hooks.json](../examples/codex-hooks.json)
+wires it to the events phei needs. Put it in Codex's `hooks.json`. Codex has no
+question tool of its own, so it asks you through the `ask_user` MCP tool, and
+`await_answer` and `cancel_question` work as for Claude Code. A phei without the
+Codex endpoint answers 404; the hook then prints nothing and Codex goes on.
 
 ## Limits
 

@@ -25,22 +25,28 @@ const (
 func hookCmd() *cobra.Command {
 	var f clientFlags
 	var wait time.Duration
+	var agent string
 	cmd := &cobra.Command{
 		Use:   "hook",
-		Short: "Forward a Claude Code hook event to phei, as a command hook",
-		Long: "Reads a Claude Code hook event from stdin, hands it to phei and prints phei's answer for\n" +
-			"Claude Code. phei reports each turn as a run, passes on your messages, stops Claude when\n" +
+		Short: "Forward a Claude Code or Codex hook event to phei, as a command hook",
+		Long: "Reads a hook event of Claude Code or Codex from stdin, hands it to phei and prints phei's\n" +
+			"answer for the agent (--agent codex for Codex). phei reports each turn as a run, passes on your messages, stops Claude when\n" +
 			"you ask, and, while your question mode is \"phei\", answers permission prompts and continues\n" +
 			"finished turns from your phone. The claude-plugin/ directory wires it up.\n\n" +
 			"It never fails the hook: when phei can't be reached, Claude Code goes on as without it,\n" +
 			"and the problem goes to stderr. The server and token come from the plugin's settings\n" +
 			"($" + envPluginURL + ", $" + envPluginToken + "), else as for the other commands.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			path, ok := hookPaths[agent]
+			if !ok {
+				fmt.Fprintf(os.Stderr, "phei hook: unknown agent %q\n", agent)
+				return nil
+			}
 			parent := cmd.Context()
 			if parent == nil {
 				parent = context.Background()
 			}
-			out, err := runHook(parent, &f, cmd, cmd.InOrStdin(), wait)
+			out, err := runHook(parent, &f, cmd, cmd.InOrStdin(), wait, path)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "phei hook:", err)
 				return nil
@@ -51,7 +57,14 @@ func hookCmd() *cobra.Command {
 	}
 	f.add(cmd)
 	cmd.Flags().DurationVar(&wait, "wait", 55*time.Minute, "how long to wait for you on permission prompts and finished turns; keep it below the hook's timeout")
+	cmd.Flags().StringVar(&agent, "agent", "claude-code", "the agent that sends the events: claude-code or codex")
 	return cmd
+}
+
+// hookPaths maps the --agent values to phei's endpoints for them.
+var hookPaths = map[string]string{
+	"claude-code": "/api/hooks/claude-code",
+	"codex":       "/api/hooks/codex",
 }
 
 // withLocal adds what phei can only learn on this machine: the agent's name
@@ -99,8 +112,8 @@ func mayHaveMoved(ev map[string]any) bool {
 	return false
 }
 
-// runHook forwards one event and returns what Claude Code should read.
-func runHook(ctx context.Context, f *clientFlags, cmd *cobra.Command, stdin io.Reader, wait time.Duration) ([]byte, error) {
+// runHook forwards one event to the endpoint at path and returns what the agent should read.
+func runHook(ctx context.Context, f *clientFlags, cmd *cobra.Command, stdin io.Reader, wait time.Duration, path string) ([]byte, error) {
 	body, err := io.ReadAll(io.LimitReader(stdin, 1<<20))
 	if err != nil {
 		return nil, err
@@ -118,7 +131,7 @@ func runHook(ctx context.Context, f *clientFlags, cmd *cobra.Command, stdin io.R
 	ctx, cancel := context.WithTimeout(ctx, wait+30*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		strings.TrimSuffix(base, "/")+"/api/hooks/claude-code?wait="+url.QueryEscape(wait.String()), bytes.NewReader(body))
+		strings.TrimSuffix(base, "/")+path+"?wait="+url.QueryEscape(wait.String()), bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

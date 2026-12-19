@@ -110,3 +110,81 @@ func TestHookSendsProc(t *testing.T) {
 		t.Fatalf("body %s lacks %s", gotBody, want)
 	}
 }
+
+// hookServer records the path of the last request and answers with answer.
+func hookServer(t *testing.T, status int, answer string) (*httptest.Server, *[]string) {
+	t.Helper()
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, answer)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv(envPluginURL, srv.URL)
+	t.Setenv(envPluginToken, "tok")
+	t.Setenv(envToken, "")
+	return srv, &paths
+}
+
+func runHookCmd(t *testing.T, args ...string) string {
+	t.Helper()
+	cmd := hookCmd()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetIn(strings.NewReader(`{"session_id":"s","hook_event_name":"PreToolUse"}`))
+	cmd.SetArgs(args)
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
+}
+
+func TestHookAgentCodexPostsToCodexEndpoint(t *testing.T) {
+	_, paths := hookServer(t, 200, `{"decision":"x"}`)
+	if out := runHookCmd(t, "--agent", "codex"); out != `{"decision":"x"}` {
+		t.Fatalf("out: %q", out)
+	}
+	if len(*paths) != 1 || (*paths)[0] != "/api/hooks/codex" {
+		t.Fatalf("paths: %v", *paths)
+	}
+}
+
+func TestHookDefaultAgentPostsToClaudeEndpoint(t *testing.T) {
+	_, paths := hookServer(t, 200, `{}`)
+	runHookCmd(t)
+	runHookCmd(t, "--agent", "claude-code")
+	if len(*paths) != 2 || (*paths)[0] != "/api/hooks/claude-code" || (*paths)[1] != "/api/hooks/claude-code" {
+		t.Fatalf("paths: %v", *paths)
+	}
+}
+
+func TestHookUnknownAgent(t *testing.T) {
+	_, paths := hookServer(t, 200, `{"a":1}`)
+	r, w, _ := os.Pipe()
+	old := os.Stderr
+	os.Stderr = w
+	out := runHookCmd(t, "--agent", "foo")
+	os.Stderr = old
+	_ = w.Close()
+	errOut, _ := io.ReadAll(r)
+	if out != "" {
+		t.Fatalf("stdout: %q", out)
+	}
+	if strings.TrimSpace(string(errOut)) != `phei hook: unknown agent "foo"` {
+		t.Fatalf("stderr: %q", errOut)
+	}
+	if len(*paths) != 0 {
+		t.Fatalf("made a request: %v", *paths)
+	}
+}
+
+func TestHookCodexEndpointMissing(t *testing.T) {
+	_, paths := hookServer(t, 404, "404 page not found\n")
+	if out := runHookCmd(t, "--agent", "codex"); out != "" {
+		t.Fatalf("stdout: %q", out)
+	}
+	if len(*paths) != 1 || (*paths)[0] != "/api/hooks/codex" {
+		t.Fatalf("paths: %v", *paths)
+	}
+}
