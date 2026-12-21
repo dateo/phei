@@ -424,7 +424,7 @@ type OptionIn struct {
 }
 
 type AskIn struct {
-	Prompt         string     `json:"prompt" jsonschema:"the question, self-contained: the user may read it hours later on a phone"`
+	Prompt         string     `json:"prompt" jsonschema:"the question, self-contained: the user may read it hours later on a phone. Markdown; a command to run goes in a fenced code block of its own"`
 	Kind           string     `json:"kind,omitempty" jsonschema:"confirm, choice, text (default) or form"`
 	Options        []OptionIn `json:"options,omitempty" jsonschema:"for choice"`
 	Schema         any        `json:"schema,omitempty" jsonschema:"for form: a flat JSON Schema object of the fields"`
