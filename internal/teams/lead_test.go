@@ -156,3 +156,54 @@ func TestAssignRefusals(t *testing.T) {
 		}
 	}
 }
+
+func TestStartAnOpenTask(t *testing.T) {
+	b, m, team, f := spawnTeam(t, SpawnAsk)
+	k, err := m.Delegate("alice", "lead", "", "Copy", "Write the copy.", TaskOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		principal, agent, root string
+		want                   error
+	}{
+		{"bob", "claude-2", "", ErrNotFound},      // not bob's
+		{"alice", "", "", ErrInvalid},             // no agent
+		{"alice", "worker:box", "", ErrInvalid},   // a worker
+		{"alice", "claude-9", "", ErrInvalid},     // not in the team
+		{"alice", "claude-2", "shop", ErrInvalid}, // not a path
+	} {
+		if _, err := m.Start(c.principal, k.ID, c.agent, c.root); !errors.Is(err, c.want) {
+			t.Fatalf("%+v: %v", c, err)
+		}
+	}
+	got, err := m.Start("alice", k.ID, "claude-2", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The human asked: no approval, in the delegator's repository.
+	if got.Status != TaskSpawning || got.SpawnAgent != "claude-2" || got.Root != "/src/shop" || got.To != "" {
+		t.Fatalf("started: %+v", got)
+	}
+	eventually(t, "spawner not called", func() bool { return len(f.calls()) == 1 })
+	if r := f.calls()[0]; r.Task != k.ID || !strings.Contains(r.Prompt, "Write the copy.") {
+		t.Fatalf("request: %+v", r)
+	}
+	if _, err := m.Start("alice", k.ID, "claude-2", ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("started twice: %v", err)
+	}
+	// A lead task waiting for its leader starts the leader agent.
+	lt, err := m.Assign("alice", team.ID, "Login", leadSpec(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = m.Start("alice", lt.ID, "", "/src/other")
+	if err != nil || got.SpawnAgent != "claude-1" || got.Root != "/src/other" {
+		t.Fatalf("lead: %+v %v", got, err)
+	}
+	eventually(t, "leader spawner not called", func() bool { return len(f.calls()) == 2 })
+	if r := f.calls()[1]; !strings.Contains(r.Prompt, "which you lead") {
+		t.Fatalf("lead request: %+v", r)
+	}
+	_ = b
+}

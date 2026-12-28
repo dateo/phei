@@ -388,6 +388,12 @@ reviews and moves. A lead task can't be moved. When the leader reports it done
 or failed, or its session can't be started, the human gets a report
 ("Team shop: Login page done") with the result.
 
+An open task of a standing team that nobody took can be started by the human:
+`POST /api/teams/tasks/{id}/start` `{"agent", "root"?}` (admin). phei makes it
+a spawned task of `agent`, without asking, in a worktree of `root` (by default
+the repository its delegator works in). A lead task started this way defaults to
+the leader agent, and its session takes the lead.
+
 ### Who may change teams
 
 With **`admin_sha256`** set for a user, only those tokens (for example a UI

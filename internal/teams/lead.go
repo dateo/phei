@@ -136,3 +136,56 @@ func cmpOr(a, b string) string {
 	}
 	return b
 }
+
+// Start has the human start a session on agent for an open task nobody
+// took: the task becomes a spawned one, without asking, in a worktree of
+// root ("" for the root its delegator works in, or its own). A lead task
+// started this way makes the session the team's leader.
+func (m *Manager) Start(principal, id, agent, root string) (Task, error) {
+	agent, root = strings.TrimSpace(agent), strings.TrimSpace(root)
+	m.mu.Lock()
+	tk, ok := m.tasks[id]
+	if !ok || tk.Principal != principal || tk.Status != TaskOpen || tk.Assignee != "" {
+		m.mu.Unlock()
+		return Task{}, fmt.Errorf("%w: no open task %s that nobody took", ErrNotFound, id)
+	}
+	tm := m.teams[tk.TeamID]
+	if tm == nil {
+		m.mu.Unlock()
+		return Task{}, fmt.Errorf("%w: task %s has no team", ErrNotFound, id)
+	}
+	t, task := tm.clone(), *tk
+	m.mu.Unlock()
+	switch {
+	case !t.Standing():
+		return Task{}, fmt.Errorf("%w: only a standing team's tasks start sessions", ErrInvalid)
+	case m.Spawner == nil:
+		return Task{}, fmt.Errorf("%w: this phei cannot start sessions (no spawner configured)", ErrInvalid)
+	}
+	if agent == "" && task.Lead {
+		agent = t.LeaderAgent
+	}
+	if agent == "" {
+		return Task{}, fmt.Errorf("%w: name one of team %s's agents (%s)", ErrInvalid, t.Name, strings.Join(t.Agents, ", "))
+	}
+	if strings.HasPrefix(agent, "worker:") || !slices.Contains(t.Agents, agent) {
+		return Task{}, fmt.Errorf("%w: %s is not one of team %s's agents (%s)", ErrInvalid, agent, t.Name, strings.Join(t.Agents, ", "))
+	}
+	if root == "" {
+		root = cmpOr(m.InfoOf(task.From).GitRoot, task.Root)
+	}
+	if !strings.HasPrefix(root, "/") {
+		return Task{}, fmt.Errorf("%w: give the folder (a git repository) to start %s in", ErrInvalid, agent)
+	}
+	m.mu.Lock()
+	if tk.Status != TaskOpen || tk.Assignee != "" {
+		m.mu.Unlock()
+		return Task{}, fmt.Errorf("%w: task %s changed; try again", ErrInvalid, id)
+	}
+	tk.SpawnAgent, tk.Root, tk.To, tk.Status, tk.Updated = agent, root, "", TaskSpawning, time.Now()
+	m.saveTask(tk)
+	out := *tk
+	m.mu.Unlock()
+	go m.startSpawn(id)
+	return out, nil
+}
