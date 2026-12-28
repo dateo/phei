@@ -203,6 +203,8 @@ type Task struct {
 	// hold their text.
 	Spec   *TaskSpec   `json:"spec,omitempty"`
 	Report *TaskReport `json:"report,omitempty"`
+	// Check is what running its done_when again gave, after it was done (check.go).
+	Check *TaskCheck `json:"check,omitempty"`
 	// Budget is the task's token budget (0: none), BudgetUsed what its
 	// sessions used as last reported, BudgetState "", warned or stopped (budget.go).
 	Budget      int64  `json:"budget,omitempty"`

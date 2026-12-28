@@ -29,6 +29,7 @@ func (s *Server) teamRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/teams/tasks/{id}/complete", s.authed(s.completeTask))
 	mux.HandleFunc("POST /api/teams/tasks/{id}/usage", s.admin(s.taskUsage))
 	mux.HandleFunc("POST /api/teams/tasks/{id}/budget", s.admin(s.taskBudget))
+	mux.HandleFunc("POST /api/teams/tasks/{id}/check", s.admin(s.taskCheck))
 }
 
 func (s *Server) noTeams(w http.ResponseWriter) bool {
@@ -311,6 +312,25 @@ func (s *Server) taskUsage(w http.ResponseWriter, r *http.Request, p string) {
 		return
 	}
 	writeJSON(w, map[string]any{"task": t, "stop": stop})
+}
+
+// taskCheck records what running a done task's done_when again gave:
+// {state: pass|fail|error|not_runnable, command, commit, ran, exit, tail}.
+func (s *Server) taskCheck(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	var in teams.TaskCheck
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "send {\"state\", \"command\", \"commit\", \"exit\", \"tail\"}")
+		return
+	}
+	t, err := s.teams.RecordCheck(p, r.PathValue("id"), in)
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	writeJSON(w, t)
 }
 
 // taskBudget sets a task's token budget, {budget}, as the user: a task stopped at its budget goes on.
