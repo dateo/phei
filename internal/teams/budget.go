@@ -260,7 +260,8 @@ func (m *Manager) cancelOverBudget(id string) {
 		m.mu.Unlock()
 		return
 	}
-	t.Status, t.Result, t.Updated = TaskCancelled, "cancelled by the user after it was stopped", time.Now()
+	now := time.Now()
+	t.Status, t.Result, t.Updated, t.FinishedAt = TaskCancelled, "cancelled by the user after it was stopped", now, now
 	m.saveTask(t)
 	task := *t
 	m.mu.Unlock()

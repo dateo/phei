@@ -218,6 +218,25 @@ These always go **straight to you**:
 
 After a phei restart, questions that waited for a leader go to you.
 
+## History for measuring a team
+
+phei keeps a few facts that tools such as marathon's team scorecard read from
+`GET /api/teams`:
+
+- **Each task** has `takenAt`, when its current assignee took it (cleared when
+  it goes back to the team), and `finishedAt`, when it ended as done, failed or
+  cancelled. `updated` still moves on every change.
+- **Each team** has `leaderTerms`: who led it when, oldest first, the last 50.
+  A term has `sessionId`, `agent`, `start`, `end` (none for the current
+  leader) and `how` it began: `founded`, `human` (you chose it, or a standing
+  team's leader agent), `handover`, `takeover` (a member took over a silent
+  leader) or `elected` (phei chose it after the leader's session ended). A team
+  saved before this change starts its first term when it is next saved.
+- **Each question** held for a leader keeps a `hold` after it ended: `by` (the
+  leader's session), `since`, `until` and `how` it ended: `answered`,
+  `forwarded`, `timeout` (the 5 minutes ran out), `restart` or `unreachable`
+  (the leader could not be told). A question that was never held has none.
+
 ## Standing teams
 
 A team can also be **made by you, from agents**: it lists the agents that may

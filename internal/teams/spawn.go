@@ -320,7 +320,8 @@ func (m *Manager) failSpawn(id, why string) {
 		m.mu.Unlock()
 		return
 	}
-	tk.Status, tk.Result, tk.Updated = TaskFailed, why, time.Now()
+	now := time.Now()
+	tk.Status, tk.Result, tk.Updated, tk.FinishedAt = TaskFailed, why, now, now
 	m.saveTask(tk)
 	task := *tk
 	m.mu.Unlock()
@@ -346,7 +347,8 @@ func (m *Manager) failSpawn(id, why string) {
 func (m *Manager) restoreSpawn(t *Task) {
 	switch t.Status {
 	case TaskApproval:
-		t.Status, t.Result, t.Updated = TaskFailed, "phei restarted while the approval was open; ask again", time.Now()
+		now := time.Now()
+		t.Status, t.Result, t.Updated, t.FinishedAt = TaskFailed, "phei restarted while the approval was open; ask again", now, now
 		m.saveTask(t)
 	case TaskSpawning:
 		id := t.ID
@@ -420,7 +422,8 @@ func (m *Manager) TakeSpawned(principal, sid, team, id string) (Task, error) {
 	if tk.Assignee != sid {
 		tk.Attempts++
 	}
-	tk.Status, tk.Assignee, tk.Updated = TaskAssigned, sid, time.Now()
+	now := time.Now()
+	tk.Status, tk.Assignee, tk.Updated, tk.TakenAt = TaskAssigned, sid, now, now
 	m.saveTask(tk)
 	return *tk, nil
 }
@@ -481,7 +484,8 @@ func (m *Manager) CancelSpawn(principal, sid, id string) (Task, error) {
 		m.mu.Unlock()
 		return Task{}, fmt.Errorf("%w: task %s ended meanwhile", ErrInvalid, id)
 	}
-	tk.Status, tk.Result, tk.Updated = TaskCancelled, "cancelled by the team leader", time.Now()
+	now := time.Now()
+	tk.Status, tk.Result, tk.Updated, tk.FinishedAt = TaskCancelled, "cancelled by the team leader", now, now
 	m.saveTask(tk)
 	task := *tk
 	m.mu.Unlock()
