@@ -33,6 +33,7 @@ func (s *Server) teamRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/teams/tasks/{id}/check", s.admin(s.taskCheck))
 	mux.HandleFunc("POST /api/teams/tasks/{id}/move", s.admin(s.moveTask))
 	mux.HandleFunc("POST /api/teams/{team}/tasks", s.admin(s.assignTask))
+	mux.HandleFunc("POST /api/teams/tasks/{id}/start", s.admin(s.startTask))
 	mux.HandleFunc("GET /api/teams/playbooks", s.authed(s.listPlaybooks))
 	mux.HandleFunc("GET /api/teams/playbooks/{id}", s.authed(s.getPlaybook))
 	mux.HandleFunc("POST /api/teams/playbooks", s.admin(s.savePlaybook))
@@ -387,6 +388,27 @@ func (s *Server) assignTask(w http.ResponseWriter, r *http.Request, p string) {
 		return
 	}
 	t, err := s.teams.Assign(p, r.PathValue("team"), in.Title, in.Spec, in.Root)
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	writeJSON(w, t)
+}
+
+// startTask starts a session for an open task nobody took, {agent, root?}.
+func (s *Server) startTask(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	var in struct {
+		Agent string `json:"agent"`
+		Root  string `json:"root"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "send {\"agent\", \"root\"?}")
+		return
+	}
+	t, err := s.teams.Start(p, r.PathValue("id"), in.Agent, in.Root)
 	if err != nil {
 		writeBrokerErr(w, err)
 		return

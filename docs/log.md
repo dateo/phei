@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **New**: [Agent teams](agent-teams.md#tasks-for-the-leader): `POST /api/teams/tasks/{id}/start` has phei start a session on an agent for an open task nobody took.
 * **New**: [Agent teams](agent-teams.md#tasks-for-the-leader): `POST /api/teams/{team}/tasks` gives a standing team's leader a task from the human. With no leader session, phei starts the leader agent for it, which takes the lead. Tasks the leader hands out meanwhile carry it as `parent`, and the human gets a report when it ends.
 * **New**: [Agent teams](agent-teams.md#playbooks): saving a playbook can carry a `note`. phei tells the leader of every team on the playbook what changed and why.
 * **New**: [Agent teams](agent-teams.md#playbooks): playbook rules can carry a `trial`, which runs every n-th matching task on another tier, counted over all teams on the playbook. `POST /api/teams/tasks/{id}/move` hands an unfinished spawned task to another agent of its role and stops a session already working on it. Tasks carry `trial`, `movedFrom` and `movedTo`.
