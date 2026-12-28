@@ -238,14 +238,21 @@ func (h *ClaudeCode) sessionStart(ctx context.Context, principal, sid string, in
 	}
 	if team != "" {
 		var task teams.Task
-		if in.Phei.Task != "" { // spawned by the leader: take the task first, so it never leads
-			h.teams.MarkSpawned(sid)
+		if in.Phei.Task != "" { // spawned: take the task first, so it never leads unless it is the lead task's
 			var err error
 			if task, err = h.teams.TakeSpawned(principal, sid, team, in.Phei.Task); err != nil {
 				h.log.Info("spawned session without its task", "session", sid, "task", in.Phei.Task, "err", err)
 			}
+			if !task.Lead {
+				h.teams.MarkSpawned(sid)
+			}
 		}
 		if t, err := h.teams.Join(principal, sid, team, "", false); err == nil {
+			if task.Lead {
+				if led, err := h.teams.SetLeader(principal, t.ID, sid, true); err == nil {
+					t = led
+				}
+			}
 			text := fmt.Sprintf("You were started for team %s through phei; you are its %s. "+
 				"See team_status for your peers, tasks and leader.", t.Name, roleOf(t, sid))
 			if task.ID != "" {

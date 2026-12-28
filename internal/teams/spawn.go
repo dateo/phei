@@ -258,7 +258,11 @@ func (m *Manager) startSpawn(id string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	err := m.Spawner(ctx, SpawnRequest{Agent: task.SpawnAgent, Team: task.TeamID, Task: task.ID, Prompt: spawnPrompt(task, m.Label(task.From)), Root: task.Root,
+	prompt := spawnPrompt(task, m.Label(task.From))
+	if task.Lead {
+		prompt = leadText(task, m.team(task.TeamID).Name, false)
+	}
+	err := m.Spawner(ctx, SpawnRequest{Agent: task.SpawnAgent, Team: task.TeamID, Task: task.ID, Prompt: prompt, Root: task.Root,
 		Title: task.Title, Tier: task.Tier})
 	if err != nil {
 		m.failSpawn(id, "the session could not be started: "+err.Error())
@@ -306,6 +310,10 @@ func (m *Manager) failSpawn(id, why string) {
 	m.mu.Unlock()
 	m.log.Info("spawned task failed", "team", task.TeamID, "task", id, "why", why)
 	m.reviewNotStarted(task)
+	if task.Lead {
+		m.reportLead(task)
+		return
+	}
 	to := task.From
 	if s, ok := m.session(task.Principal, to); !ok || !m.alive(s) {
 		to = m.team(task.TeamID).Leader()
@@ -422,7 +430,7 @@ func (m *Manager) spawned(sid string) bool {
 		return true
 	}
 	for _, t := range m.tasks {
-		if t.Assignee == sid && t.SpawnAgent != "" && t.Status == TaskAssigned {
+		if t.Assignee == sid && t.SpawnAgent != "" && !t.Lead && t.Status == TaskAssigned {
 			return true
 		}
 	}

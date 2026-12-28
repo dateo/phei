@@ -63,7 +63,7 @@ func (m *Manager) route(t Team, agent, role, tier string, tierSet bool, spec *Ta
 	busy := map[string]int{}
 	n := 0
 	for _, other := range m.tasks {
-		if other.TeamID == t.ID && unfinishedSpawn(other) && other.Role == r.Name {
+		if other.TeamID == t.ID && holdsPlace(other) && other.Role == r.Name {
 			busy[other.SpawnAgent]++
 			n++
 		}
@@ -210,9 +210,12 @@ func (m *Manager) launch(t Team, task *Task, role string, tierSet, approved bool
 		task.Status = TaskApproval
 	}
 	m.mu.Lock()
+	if task.Parent == "" {
+		task.Parent = m.leadTaskOf(task.From)
+	}
 	n := 0
 	for _, other := range m.tasks {
-		if other.TeamID == t.ID && unfinishedSpawn(other) {
+		if other.TeamID == t.ID && holdsPlace(other) {
 			n++
 		}
 	}

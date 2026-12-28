@@ -215,6 +215,10 @@ type Task struct {
 	Trial     string `json:"trial,omitempty"`
 	MovedFrom string `json:"movedFrom,omitempty"`
 	MovedTo   string `json:"movedTo,omitempty"`
+	// Lead marks a task the human gave the team's leader (lead.go); Parent
+	// is the lead task a task was handed out for.
+	Lead   bool   `json:"lead,omitempty"`
+	Parent string `json:"parent,omitempty"`
 	// Spec and Report are the structured handoff (handoff.go): what the task
 	// asks for and what its worker reported. Instructions and Result also
 	// hold their text.
@@ -949,6 +953,7 @@ func (m *Manager) Delegate(principal, sid, to, title, instructions string, opts 
 	task := &Task{ID: newID("k"), TeamID: t.ID, Principal: principal, From: sid, FromAgent: s.Agent, To: to,
 		Title: title, Instructions: instructions, Spec: spec, Budget: opts.Budget, Status: TaskOpen, Created: now, Updated: now}
 	m.mu.Lock()
+	task.Parent = m.leadTaskOf(sid)
 	m.tasks[task.ID] = task
 	m.saveTask(task)
 	m.signal()
@@ -1061,6 +1066,10 @@ func (m *Manager) Complete(sid, id string, ok bool, result string, report *TaskR
 		to = m.team(view.TeamID).Leader()
 	}
 	note := m.afterFinish(view)
+	if view.Lead {
+		m.reportLead(view)
+		return m.Task(id), nil
+	}
 	if to != "" {
 		_, _ = m.b.SendAgentMessage(sid, to, broker.AgentMessage{Kind: broker.MsgResult, TaskID: id,
 			Text: fmt.Sprintf("Task %s (%s) %s by %s:\n%s%s", id, view.Title, view.Status, m.Label(sid), view.Result, note)})
