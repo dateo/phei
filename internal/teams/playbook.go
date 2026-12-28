@@ -14,9 +14,9 @@ import (
 // each role has agents, a model tier and a number of seats. Rules propose a
 // tier from what a task is (its kind, size and risk), and escalation says
 // how a failed task climbs the tiers. The human keeps playbooks in phei and
-// edits them in marathon's Teams page; a standing team started from one
-// keeps a copy of the playbook as it was, so editing a playbook does not
-// change running teams.
+// edits them in marathon's Teams page. A standing team started from one
+// follows it: each save brings the team's agents, leader, spawn policy and
+// copy of the playbook up to date.
 
 // Task kinds and risks a rule can match (TaskSpec.Kind, TaskSpec.Risk).
 var (
@@ -51,13 +51,15 @@ type PlaybookFlow struct {
 // Role is a part of a team: its agents, the tier its sessions run on
 // (SpawnTiers, TierByRule, or empty for the agent's default), and how many
 // of its sessions may run at once (0: one per agent). For labels the work
-// it is for, such as "private-data" for a local agent.
+// it is for, such as "private-data" for a local agent. A Review role reviews
+// every task the team's other roles finish (route.go).
 type Role struct {
 	Name   string   `json:"name"`
 	Agents []string `json:"agents"`
 	Tier   string   `json:"tier,omitempty"`
 	Seats  int      `json:"seats,omitempty"`
 	For    []string `json:"for,omitempty"`
+	Review bool     `json:"review,omitempty"`
 }
 
 // RuleWhen is what a task must be for a rule to match; empty fields match
@@ -113,7 +115,7 @@ type Playbook struct {
 	History   []PlaybookVersion `json:"history,omitempty"`
 }
 
-// TeamPlaybook is the copy of a playbook a team was started from.
+// TeamPlaybook is a team's copy of its playbook's latest version.
 type TeamPlaybook struct {
 	ID      string       `json:"id"`
 	Name    string       `json:"name"`
@@ -131,7 +133,7 @@ func (s PlaybookSpec) check() (PlaybookSpec, error) {
 	}
 	out := s
 	out.Roles = make([]Role, 0, len(s.Roles))
-	seen, agents := map[string]bool{}, map[string]string{}
+	seen, agents, reviews := map[string]bool{}, map[string]string{}, false
 	for _, r := range s.Roles {
 		r.Name = strings.TrimSpace(r.Name)
 		if !roleName.MatchString(r.Name) || seen[r.Name] {
@@ -161,6 +163,10 @@ func (s PlaybookSpec) check() (PlaybookSpec, error) {
 		if r.Name == RoleLead && (len(r.Agents) != 1 || strings.HasPrefix(r.Agents[0], "worker:")) {
 			return bad("the lead role has exactly one agent, not a worker")
 		}
+		if r.Review && (r.Name == RoleLead || r.Tier == TierByRule || reviews) {
+			return bad("one role reviews, not the lead, and on a fixed tier (not %s)", TierByRule)
+		}
+		reviews = reviews || r.Review
 		out.Roles = append(out.Roles, r)
 	}
 	if len(s.Rules) > maxRules {
@@ -205,6 +211,54 @@ func (s PlaybookSpec) check() (PlaybookSpec, error) {
 	return out, nil
 }
 
+// team is what a team started from the spec gets: every role's agents (the
+// lead role's first), the lead role's agent as leader, and the playbook's
+// spawn policy or else one asking first, as many as the non-lead roles' seats.
+func (s PlaybookSpec) team() (agents []string, leader string, spawn SpawnPolicy) {
+	seats := 0
+	for _, r := range s.Roles {
+		if r.Name == RoleLead {
+			leader = r.Agents[0]
+			agents = append([]string{leader}, agents...)
+			continue
+		}
+		agents = append(agents, r.Agents...)
+		seats += r.seats()
+	}
+	spawn = s.Spawn
+	if spawn == (SpawnPolicy{}) {
+		spawn = SpawnPolicy{Mode: SpawnAsk, Max: min(max(seats, 1), spawnMaxLimit)}
+	}
+	return agents, leader, spawn
+}
+
+// followPlaybook brings the teams started from playbook p up to its latest
+// version: their agents, leader, spawn policy and copy. Sessions of agents
+// the new version leaves out leave their team, as with Update.
+func (m *Manager) followPlaybook(p Playbook) {
+	m.mu.Lock()
+	var ids []string
+	for _, t := range m.teams {
+		if t.Playbook != nil && t.Playbook.ID == p.ID && t.Principal == p.Principal {
+			ids = append(ids, t.ID)
+		}
+	}
+	m.mu.Unlock()
+	agents, leader, spawn := p.Spec.team()
+	for _, id := range ids {
+		if _, err := m.Update(p.Principal, id, nil, &agents, &leader, &spawn); err != nil {
+			m.log.Error("a team could not follow its playbook", "team", id, "playbook", p.ID, "err", err)
+			continue
+		}
+		m.mu.Lock()
+		if t := m.teams[id]; t != nil {
+			t.Playbook = &TeamPlaybook{ID: p.ID, Name: p.Name, Version: p.Version, Spec: p.Spec.clone()}
+			m.saveTeam(t)
+		}
+		m.mu.Unlock()
+	}
+}
+
 // seats is how many sessions a role may run at once.
 func (r Role) seats() int {
 	if r.Seats > 0 {
@@ -242,6 +296,14 @@ func (m *Manager) Playbook(principal, id string) (Playbook, error) {
 // version is the version the caller read; another version means someone
 // saved in between (ErrStale).
 func (m *Manager) SavePlaybook(principal, id, name string, version int, spec PlaybookSpec) (Playbook, error) {
+	p, err := m.savePlaybook(principal, id, name, version, spec)
+	if err == nil && id != "" {
+		m.followPlaybook(p)
+	}
+	return p, err
+}
+
+func (m *Manager) savePlaybook(principal, id, name string, version int, spec PlaybookSpec) (Playbook, error) {
 	name = strings.TrimSpace(name)
 	if !teamName.MatchString(name) {
 		return Playbook{}, fmt.Errorf("%w: a playbook name is 1 to 64 letters, digits, '.', '_' or '-'", ErrInvalid)
@@ -284,7 +346,7 @@ func (m *Manager) SavePlaybook(principal, id, name string, version int, spec Pla
 	return next.clone(), nil
 }
 
-// DeletePlaybook removes a playbook; teams started from it keep their copy.
+// DeletePlaybook removes a playbook; teams started from it keep their last copy.
 func (m *Manager) DeletePlaybook(principal, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -310,24 +372,10 @@ func (m *Manager) CreateFromPlaybook(principal, name, playbook string) (Team, er
 	if err != nil {
 		return Team{}, err
 	}
-	var agents []string
-	leader, seats := "", 0
-	for _, r := range p.Spec.Roles {
-		if r.Name == RoleLead {
-			leader = r.Agents[0]
-			agents = append([]string{leader}, agents...)
-			continue
-		}
-		agents = append(agents, r.Agents...)
-		seats += r.seats()
-	}
+	agents, leader, spawn := p.Spec.team()
 	t, err := m.CreateStanding(principal, name, agents, leader)
 	if err != nil {
 		return Team{}, err
-	}
-	spawn := p.Spec.Spawn
-	if spawn == (SpawnPolicy{}) {
-		spawn = SpawnPolicy{Mode: SpawnAsk, Max: min(max(seats, 1), spawnMaxLimit)}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

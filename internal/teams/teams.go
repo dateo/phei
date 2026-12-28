@@ -85,8 +85,8 @@ type Team struct {
 	LeaderAgent string   `json:"leaderAgent,omitempty"`
 	// Spawn is how its leader may start sessions on its agents (spawn.go).
 	Spawn SpawnPolicy `json:"spawn,omitzero"`
-	// Playbook is the copy of the playbook the team was started from
-	// (playbook.go); nil for a team made without one.
+	// Playbook is the latest version of the playbook the team was started
+	// from (playbook.go); nil for a team made without one.
 	Playbook *TeamPlaybook `json:"playbook,omitempty"`
 	// LeaderTerms is who led the team when, oldest first, the last
 	// maxLeaderTerms of them; the current term has no End.
@@ -201,6 +201,15 @@ type Task struct {
 	// Compare groups the tasks of one A/B comparison (compare.go): the same
 	// task spawned once per tier.
 	Compare string `json:"compare,omitempty"`
+	// Role is the playbook role it was spawned in and Rule why it got its
+	// tier (route.go). Review is the review task of a done task, ReviewState
+	// how the review went (pending, passed, rejected, not_reviewed); ReviewOf
+	// is the task a review task reviews.
+	Role        string `json:"role,omitempty"`
+	Rule        string `json:"rule,omitempty"`
+	Review      string `json:"review,omitempty"`
+	ReviewState string `json:"reviewState,omitempty"`
+	ReviewOf    string `json:"reviewOf,omitempty"`
 	// Spec and Report are the structured handoff (handoff.go): what the task
 	// asks for and what its worker reported. Instructions and Result also
 	// hold their text.
@@ -1046,11 +1055,12 @@ func (m *Manager) Complete(sid, id string, ok bool, result string, report *TaskR
 	if s, ok := m.session(view.Principal, to); !ok || !m.alive(s) {
 		to = m.team(view.TeamID).Leader()
 	}
+	note := m.afterFinish(view)
 	if to != "" {
 		_, _ = m.b.SendAgentMessage(sid, to, broker.AgentMessage{Kind: broker.MsgResult, TaskID: id,
-			Text: fmt.Sprintf("Task %s (%s) %s by %s:\n%s", id, view.Title, view.Status, m.Label(sid), view.Result)})
+			Text: fmt.Sprintf("Task %s (%s) %s by %s:\n%s%s", id, view.Title, view.Status, m.Label(sid), view.Result, note)})
 	}
-	return view, nil
+	return m.Task(id), nil
 }
 
 // Task is a copy of task id.
