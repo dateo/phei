@@ -424,9 +424,10 @@ func (s *Server) savePlaybook(w http.ResponseWriter, r *http.Request, p string) 
 		Name    string             `json:"name"`
 		Version int                `json:"version"`
 		Spec    teams.PlaybookSpec `json:"spec"`
+		Note    string             `json:"note"` // why it changed, for the leaders of its teams
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&in); err != nil {
-		writeErr(w, http.StatusBadRequest, "send {\"name\", \"version\", \"spec\": {\"roles\": [...], ...}}")
+		writeErr(w, http.StatusBadRequest, "send {\"name\", \"version\", \"spec\": {\"roles\": [...], ...}, \"note\"?}")
 		return
 	}
 	id := r.PathValue("id")
@@ -438,6 +439,9 @@ func (s *Server) savePlaybook(w http.ResponseWriter, r *http.Request, p string) 
 	if err != nil {
 		writeBrokerErr(w, err)
 		return
+	}
+	if id != "" && strings.TrimSpace(in.Note) != "" {
+		s.teams.TellPlaybookTeams(p, pb, in.Note)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if id == "" {

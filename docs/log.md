@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+* **New**: [Agent teams](agent-teams.md#playbooks): saving a playbook can carry a `note`. phei tells the leader of every team on the playbook what changed and why.
 * **New**: [Agent teams](agent-teams.md#playbooks): playbook rules can carry a `trial`, which runs every n-th matching task on another tier, counted over all teams on the playbook. `POST /api/teams/tasks/{id}/move` hands an unfinished spawned task to another agent of its role and stops a session already working on it. Tasks carry `trial`, `movedFrom` and `movedTo`.
 * **New**: [Agent teams](agent-teams.md#playbooks): playbooks now act on spawns.
   * A spec can name its `kind` and `risk`. `team_spawn` without an agent or tier lets the role pick an agent with a free seat and the rules pick the tier, and the task records its `role` and `rule`.
