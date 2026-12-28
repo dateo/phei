@@ -299,9 +299,10 @@ func TestSameRepository(t *testing.T) {
 
 // memStore is a Store in memory.
 type memStore struct {
-	mu    sync.Mutex
-	teams map[string]Team
-	tasks map[string]Task
+	mu        sync.Mutex
+	teams     map[string]Team
+	tasks     map[string]Task
+	playbooks map[string]Playbook
 }
 
 func (s *memStore) PutTeam(t Team) error {
@@ -321,6 +322,30 @@ func (s *memStore) PutTask(t Task) error {
 	defer s.mu.Unlock()
 	s.tasks[t.ID] = t
 	return nil
+}
+func (s *memStore) PutPlaybook(p Playbook) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.playbooks == nil {
+		s.playbooks = map[string]Playbook{}
+	}
+	s.playbooks[p.ID] = p
+	return nil
+}
+func (s *memStore) DeletePlaybook(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.playbooks, id)
+	return nil
+}
+func (s *memStore) LoadPlaybooks() ([]Playbook, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Playbook
+	for _, p := range s.playbooks {
+		out = append(out, p)
+	}
+	return out, nil
 }
 func (s *memStore) DeleteTask(id string) error {
 	s.mu.Lock()

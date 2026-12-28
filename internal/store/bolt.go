@@ -32,6 +32,7 @@ var (
 	bucketTeams     = []byte("teams")
 	bucketTasks     = []byte("tasks")
 	bucketPush      = []byte("push_subscriptions")
+	bucketPlaybooks = []byte("playbooks")
 	keyVersion      = []byte("version")
 )
 
@@ -63,7 +64,7 @@ func Open(path string) (*Bolt, error) {
 		return nil, err
 	}
 	err = db.Update(func(tx *bbolt.Tx) error {
-		for _, name := range [][]byte{bucketMeta, bucketRuns, bucketQuestions, bucketTokens, bucketSettings, bucketSessions, bucketUsage, bucketTeams, bucketTasks, bucketPush} {
+		for _, name := range [][]byte{bucketMeta, bucketRuns, bucketQuestions, bucketTokens, bucketSettings, bucketSessions, bucketUsage, bucketTeams, bucketTasks, bucketPush, bucketPlaybooks} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}
@@ -269,6 +270,18 @@ func (s *Bolt) DeleteTask(id string) error {
 }
 
 func (s *Bolt) LoadTasks() ([]teams.Task, error) { return loadAll[teams.Task](s, bucketTasks) }
+
+func (s *Bolt) PutPlaybook(p teams.Playbook) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return put(tx.Bucket(bucketPlaybooks), p.ID, p) })
+}
+
+func (s *Bolt) DeletePlaybook(id string) error {
+	return s.db.Update(func(tx *bbolt.Tx) error { return tx.Bucket(bucketPlaybooks).Delete([]byte(id)) })
+}
+
+func (s *Bolt) LoadPlaybooks() ([]teams.Playbook, error) {
+	return loadAll[teams.Playbook](s, bucketPlaybooks)
+}
 
 func (s *Bolt) PutPushSubscription(p webpush.Subscription) error {
 	return s.db.Update(func(tx *bbolt.Tx) error { return put(tx.Bucket(bucketPush), p.ID, p) })
