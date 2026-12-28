@@ -459,7 +459,7 @@ move.
 | `GET /api/teams/playbooks` | your playbooks, by name |
 | `GET /api/teams/playbooks/{id}` | one, with its earlier versions in `history` (the last 20) |
 | `POST /api/teams/playbooks` `{"name", "spec"}` (admin) | make one; the name is unique among your playbooks |
-| `PUT /api/teams/playbooks/{id}` `{"name", "version", "spec"}` (admin) | save a new version over `version`, the one you read; 409 when someone saved in between. To restore an earlier version, save its `spec` |
+| `PUT /api/teams/playbooks/{id}` `{"name", "version", "spec", "note"?}` (admin) | save a new version over `version`, the one you read; 409 when someone saved in between. To restore an earlier version, save its `spec`. A `note` (why it changed; marathon's tuner sends one) reaches the leader of every team on the playbook |
 | `DELETE /api/teams/playbooks/{id}` (admin) | remove it; teams started from it keep their last copy |
 | `POST /api/teams` `{"name", "playbook"}` (admin) | start a standing team from a playbook (below) |
 | `POST /api/teams/tasks/{id}/move` `{"agent", "why"?}` (admin) | move an unfinished spawned task to `agent`; answers the task that goes on |

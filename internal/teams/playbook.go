@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/dateo/phei/internal/broker"
 )
 
 // Playbooks describe a team by its roles instead of a flat list of agents:
@@ -439,4 +441,31 @@ func (m *Manager) persistPlaybook(p *Playbook) error {
 		return err
 	}
 	return nil
+}
+
+// TellPlaybookTeams tells the leader of every team that follows pb what
+// changed in its latest save and why (note, as marathon's tuner writes it),
+// as a note from phei.
+func (m *Manager) TellPlaybookTeams(principal string, pb Playbook, note string) {
+	note = cleanLine(note, 500)
+	m.mu.Lock()
+	var to []Team
+	for _, t := range m.teams {
+		if t.Principal == principal && t.Playbook != nil && t.Playbook.ID == pb.ID {
+			to = append(to, t.clone())
+		}
+	}
+	m.mu.Unlock()
+	for _, t := range to {
+		lead := t.Leader()
+		if lead == "" {
+			continue
+		}
+		sys := spawnSession(t.ID)
+		if _, err := m.b.OpenSession(sys, principal, "phei"); err != nil {
+			continue
+		}
+		_, _ = m.b.SendAgentMessage(sys, lead, broker.AgentMessage{Kind: broker.MsgNote,
+			Text: fmt.Sprintf("Playbook %s of team %s is now version %d: %s", pb.Name, t.Name, pb.Version, note)})
+	}
 }

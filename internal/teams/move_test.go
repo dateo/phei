@@ -173,3 +173,21 @@ func TestMoveReviewKeepsItsTask(t *testing.T) {
 		t.Fatalf("the moved review settles the task: %+v", got)
 	}
 }
+
+// TestTellPlaybookTeams: a note on a playbook save reaches the leaders of
+// its teams.
+func TestTellPlaybookTeams(t *testing.T) {
+	b, m, team := routeTeam(t, false)
+	notes(b, "lead")
+	pb := m.team(team.ID).Playbook
+	saved, err := m.SavePlaybook("alice", pb.ID, pb.Name, pb.Version, pb.Spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.TellPlaybookTeams("bob", saved, "not bob's")
+	m.TellPlaybookTeams("alice", saved, "the tuner: Use small for docs tasks")
+	got := notes(b, "lead")
+	if !strings.Contains(got, "Playbook feature of team shop is now version 2: the tuner: Use small for docs tasks") || strings.Contains(got, "bob") {
+		t.Fatalf("leader got %q", got)
+	}
+}
