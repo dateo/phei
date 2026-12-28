@@ -66,7 +66,10 @@ func (s *Server) addTeamTools(srv *mcp.Server) {
 			"the largest; when a spawned task failed, spawn it again one tier up with escalated_from. " +
 			"To find out which tier a kind of task needs, give compare_tiers instead of tier (e.g. [\"small\", \"default\"]): " +
 			"the same task starts once per tier, each in its own worktree, judged by the same done_when; the human compares " +
-			"cost and outcome on the stack's Usage page. Use it before changing which tier you pick for such tasks, not for every task.",
+			"cost and outcome on the stack's Usage page. Use it before changing which tier you pick for such tasks, not for every task. " +
+			"In a team with a playbook (team_status shows it) leave out agent and tier and set spec.kind and spec.risk: the role picks an " +
+			"agent with a free seat, the playbook's rules pick the tier, a failed task is tried again one tier up on its own, and a " +
+			"reviewer role, if any, reviews each done task; give tier only to override the rules.",
 	}, s.teamSpawn)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "team_question",
@@ -212,13 +215,15 @@ type SpecIn struct {
 	Constraints []string `json:"constraints,omitempty" jsonschema:"what not to do, limits to keep"`
 	DoneWhen    string   `json:"done_when" jsonschema:"a check anyone can run that shows the task is done, such as a test or a command's output"`
 	Inputs      []string `json:"inputs,omitempty" jsonschema:"links, artifacts or earlier results it needs"`
+	Kind        string   `json:"kind,omitempty" jsonschema:"what the task is: docs, change, bug, infra or research; a team's playbook picks the tier from it"`
+	Risk        string   `json:"risk,omitempty" jsonschema:"low or high: how much breaks if it goes wrong; a team's playbook picks the tier from it"`
 }
 
 func (s *SpecIn) spec() *teams.TaskSpec {
 	if s == nil {
 		return nil
 	}
-	return &teams.TaskSpec{Goal: s.Goal, Scope: s.Scope, Constraints: s.Constraints, DoneWhen: s.DoneWhen, Inputs: s.Inputs}
+	return &teams.TaskSpec{Goal: s.Goal, Scope: s.Scope, Constraints: s.Constraints, DoneWhen: s.DoneWhen, Inputs: s.Inputs, Kind: s.Kind, Risk: s.Risk}
 }
 
 // ReportIn is a structured result for team_task done and failed.
@@ -281,7 +286,8 @@ func (s *Server) teamTask(ctx context.Context, req *mcp.CallToolRequest, in Team
 }
 
 type TeamSpawnIn struct {
-	Agent         string   `json:"agent" jsonschema:"one of the team's agents, e.g. claude-2"`
+	Agent         string   `json:"agent,omitempty" jsonschema:"one of the team's agents, e.g. claude-2; in a team with a playbook leave it out and its role picks one"`
+	Role          string   `json:"role,omitempty" jsonschema:"in a team with a playbook: the role to spawn in (empty: the team's working role)"`
 	Title         string   `json:"title" jsonschema:"the task, one line"`
 	Instructions  string   `json:"instructions" jsonschema:"what the session should do, and what to report"`
 	Tier          string   `json:"tier,omitempty" jsonschema:"small, default or large: the cheapest models that do the task reliably. small: mechanical work (renames, lint and format fixes, docs, sweeps, simple tests). default: ordinary features and fixes. large: architecture, reviews, cross-repository or risky changes. Empty is default."`
@@ -296,7 +302,7 @@ func (s *Server) teamSpawn(ctx context.Context, req *mcp.CallToolRequest, in Tea
 	if err != nil {
 		return nil, TaskOut{}, err
 	}
-	opts := teams.SpawnOpts{Tier: in.Tier, EscalatedFrom: in.EscalatedFrom, Spec: in.Spec.spec(), Budget: in.Budget}
+	opts := teams.SpawnOpts{Tier: in.Tier, EscalatedFrom: in.EscalatedFrom, Spec: in.Spec.spec(), Budget: in.Budget, Role: in.Role}
 	if len(in.CompareTiers) > 0 {
 		if in.Tier != "" {
 			return nil, TaskOut{}, fmt.Errorf("give tier or compare_tiers, not both")

@@ -130,14 +130,16 @@ func TestCreateFromPlaybook(t *testing.T) {
 		t.Fatalf("playbook copy: %+v", team.Playbook)
 	}
 
-	// Editing the playbook leaves the running team alone.
+	// The team follows the playbook's latest version.
 	spec := featureSpec()
 	spec.Roles = spec.Roles[:2]
 	if _, err := m.SavePlaybook("alice", p.ID, "feature", 1, spec); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.team(team.ID); got.Playbook.Version != 1 || len(got.Playbook.Spec.Roles) != 3 {
-		t.Fatalf("the team followed the edit: %+v", got.Playbook)
+	got := m.team(team.ID)
+	if got.Playbook.Version != 2 || len(got.Playbook.Spec.Roles) != 2 || strings.Join(got.Agents, ",") != "claude-2,claude-3,claude-4" ||
+		got.Spawn.Max != 3 || got.LeaderAgent != "claude-2" {
+		t.Fatalf("the team did not follow the edit: agents %v, spawn %+v, playbook %+v", got.Agents, got.Spawn, got.Playbook)
 	}
 
 	if _, err := m.CreateFromPlaybook("bob", "shop2", p.ID); !errors.Is(err, ErrNotFound) {

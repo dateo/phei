@@ -86,6 +86,11 @@ func (m *Manager) RecordCheck(principal, id string, c TaskCheck) (Task, error) {
 		if c.Tail != "" {
 			text += ". The end of its output:\n" + tailOf(c.Tail, 600)
 		}
+		if t := m.team(task.TeamID); t.Playbook != nil && t.Playbook.Spec.Escalate.AfterFailures > 0 && task.SpawnAgent != "" {
+			// The playbook tries failed work again: a failed check counts as a failure.
+			m.tellLeader(task, text+m.reject(task.ID, "its check failed"))
+			return m.Task(task.ID), nil
+		}
 		text += "\nLook at it before you build on the task, or delegate a fix."
 		_, _ = m.b.SendAgentMessage(task.From, task.From, broker.AgentMessage{Kind: broker.MsgNote, TaskID: task.ID, Text: text})
 	}

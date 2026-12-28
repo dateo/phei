@@ -78,6 +78,7 @@ type SpawnOpts struct {
 	Spec          *TaskSpec // the structured task (handoff.go)
 	Budget        int64     // tokens; 0 none (budget.go)
 	Compare       string    // the A/B comparison it is part of (compare.go)
+	Role          string    // the playbook role to spawn in (route.go)
 }
 
 // SpawnRequest asks the spawner to start a session of Agent for team Team
@@ -158,6 +159,7 @@ func (m *Manager) Spawn(principal, sid, agent, title, instructions string, opts 
 	if err := checkBudget(opts.Budget); err != nil {
 		return Task{}, err
 	}
+	tierSet := opts.Tier != ""
 	if opts.Tier == TierDefault {
 		opts.Tier = ""
 	}
@@ -171,8 +173,15 @@ func (m *Manager) Spawn(principal, sid, agent, title, instructions string, opts 
 	if !ok || !t.Standing() || t.Leader() != sid {
 		return Task{}, fmt.Errorf("%w: only the leader of a standing team can start sessions", ErrForbidden)
 	}
-	if strings.HasPrefix(agent, "worker:") || !slices.Contains(t.Agents, agent) {
+	switch {
+	case agent == "" && t.Playbook == nil:
+		return Task{}, fmt.Errorf("%w: name one of team %s's agents (%s)", ErrInvalid, t.Name, strings.Join(t.Agents, ", "))
+	case agent == "":
+	case strings.HasPrefix(agent, "worker:") || !slices.Contains(t.Agents, agent):
 		return Task{}, fmt.Errorf("%w: %s is not one of team %s's agents (%s)", ErrInvalid, agent, t.Name, strings.Join(t.Agents, ", "))
+	}
+	if opts.Role != "" && t.Playbook == nil {
+		return Task{}, fmt.Errorf("%w: team %s has no playbook, so no roles", ErrInvalid, t.Name)
 	}
 	root := m.InfoOf(sid).GitRoot
 	if root == "" {
@@ -184,40 +193,10 @@ func (m *Manager) Spawn(principal, sid, agent, title, instructions string, opts 
 			return Task{}, fmt.Errorf("%w: escalated_from must be a failed task of team %s", ErrInvalid, t.Name)
 		}
 	}
-	policy := t.Spawn.withDefaults()
-	m.failVanished(t.ID)
 	s, _ := m.session(principal, sid)
-	now := time.Now()
-	task := &Task{ID: newID("k"), TeamID: t.ID, Principal: principal, From: sid, FromAgent: s.Agent,
-		Title: title, Instructions: instructions, Status: TaskSpawning, SpawnAgent: agent, Root: root,
-		Tier: opts.Tier, EscalatedFrom: opts.EscalatedFrom, Spec: spec, Budget: opts.Budget, Compare: opts.Compare, Created: now, Updated: now}
-	if policy.Mode == SpawnAsk {
-		task.Status = TaskApproval
-	}
-	m.mu.Lock()
-	n := 0
-	for _, other := range m.tasks {
-		if other.TeamID == t.ID && unfinishedSpawn(other) {
-			n++
-		}
-	}
-	if n >= policy.Max {
-		m.mu.Unlock()
-		return Task{}, fmt.Errorf("%w: team %s already has %d of %d spawned sessions unfinished; wait for a result", ErrInvalid, t.Name, n, policy.Max)
-	}
-	m.tasks[task.ID] = task
-	m.saveTask(task)
-	m.mu.Unlock()
-	view := *task
-	if policy.Mode == SpawnAsk {
-		if err := m.askSpawn(t, view); err != nil {
-			m.failSpawn(view.ID, "phei could not ask the user: "+err.Error())
-			return m.Task(view.ID), nil
-		}
-		return view, nil
-	}
-	go m.startSpawn(view.ID)
-	return view, nil
+	task := &Task{Principal: principal, From: sid, FromAgent: s.Agent, Title: title, Instructions: instructions, SpawnAgent: agent, Root: root,
+		Tier: opts.Tier, EscalatedFrom: opts.EscalatedFrom, Spec: spec, Budget: opts.Budget, Compare: opts.Compare}
+	return m.launch(t, task, opts.Role, tierSet)
 }
 
 // askSpawn asks the human whether task's session may start, and acts on
@@ -326,6 +305,7 @@ func (m *Manager) failSpawn(id, why string) {
 	task := *tk
 	m.mu.Unlock()
 	m.log.Info("spawned task failed", "team", task.TeamID, "task", id, "why", why)
+	m.reviewNotStarted(task)
 	to := task.From
 	if s, ok := m.session(task.Principal, to); !ok || !m.alive(s) {
 		to = m.team(task.TeamID).Leader()

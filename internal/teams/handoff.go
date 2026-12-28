@@ -2,6 +2,7 @@ package teams
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -19,6 +20,10 @@ type TaskSpec struct {
 	Constraints []string `json:"constraints,omitempty"` // what not to do, limits to keep
 	DoneWhen    string   `json:"doneWhen"`              // a check anyone can run
 	Inputs      []string `json:"inputs,omitempty"`      // links, artifacts, earlier results
+	// Kind and Risk say what the task is, for a playbook's rules (TaskKinds,
+	// TaskRisks); the leader sets them.
+	Kind string `json:"kind,omitempty"`
+	Risk string `json:"risk,omitempty"`
 }
 
 // TaskReport is what a finished task reports.
@@ -66,9 +71,16 @@ func (s *TaskSpec) clean() (*TaskSpec, error) {
 	if s == nil {
 		return nil, nil
 	}
-	out := &TaskSpec{Goal: cleanLine(s.Goal, handoffText), DoneWhen: cleanLine(s.DoneWhen, handoffLine)}
+	out := &TaskSpec{Goal: cleanLine(s.Goal, handoffText), DoneWhen: cleanLine(s.DoneWhen, handoffLine),
+		Kind: strings.TrimSpace(s.Kind), Risk: strings.TrimSpace(s.Risk)}
 	if out.Goal == "" || out.DoneWhen == "" {
 		return nil, fmt.Errorf("%w: a spec needs a goal and done_when (a check anyone can run)", ErrInvalid)
+	}
+	if out.Kind != "" && !slices.Contains(TaskKinds, out.Kind) {
+		return nil, fmt.Errorf("%w: kind is one of %s", ErrInvalid, strings.Join(TaskKinds, ", "))
+	}
+	if out.Risk != "" && !slices.Contains(TaskRisks, out.Risk) {
+		return nil, fmt.Errorf("%w: risk is one of %s", ErrInvalid, strings.Join(TaskRisks, ", "))
 	}
 	var err error
 	if out.Scope, err = cleanList("scope", s.Scope); err != nil {
@@ -121,6 +133,9 @@ func listText(b *strings.Builder, head string, items []string) {
 func (s *TaskSpec) Text() string {
 	var b strings.Builder
 	b.WriteString("Goal: " + s.Goal + "\n")
+	if s.Kind != "" || s.Risk != "" {
+		b.WriteString("Kind: " + strings.TrimPrefix(strings.TrimSuffix(s.Kind+", risk "+s.Risk, ", risk "), ", ") + "\n")
+	}
 	listText(&b, "Scope", s.Scope)
 	listText(&b, "Constraints", s.Constraints)
 	listText(&b, "Inputs", s.Inputs)

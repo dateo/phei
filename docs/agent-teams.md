@@ -89,7 +89,8 @@ of kind `result`.
 - **Structured handoffs.** A task can be a `spec` instead of free-text
   instructions (`team_task delegate` and `team_spawn`): `goal` and `done_when`
   (a check anyone can run) are required, `scope`, `constraints` and `inputs`
-  are lists. Its worker reports with a `report`: `summary` (required),
+  are lists, and `kind` (docs, change, bug, infra, research) and `risk` (low,
+  high) say what the task is, for a playbook's rules. Its worker reports with a `report`: `summary` (required),
   `branch`, `commit`, `changed`, `verified`, `evidence` (the check's output,
   up to 2000 characters) and `open_questions`. A task with a spec is only done
   with `verified`: the worker names the check it ran. Both stay on the task
@@ -107,7 +108,8 @@ of kind `result`.
   2000 characters of the output. Only done tasks are checked, a new check
   replaces the last one, and it shows as `check` on the task. When a check
   fails, the delegating session gets a note with the command, its exit code
-  and the end of the output.
+  and the end of the output. In a team whose playbook escalates, the task
+  also becomes failed and is tried again (playbooks below).
 
 - **Token budgets.** `team_task delegate` and `team_spawn` take a `budget`
   in tokens. Whoever runs the sessions (marathon's broker) reports what the
@@ -399,7 +401,8 @@ agent is in one role), a model tier (`small`, `default`, `large`, `by_rule`, or
 empty for the agent's default) and a number of seats, which is how many of its
 sessions may run at once (0: one per agent). The role named `lead` has exactly
 one agent, and that agent leads the team. `for` labels what a role is for,
-such as `private-data` for a local agent.
+such as `private-data` for a local agent. One role may have `review: true`, on
+a fixed tier: it reviews the work of the others (below).
 
 A playbook also holds:
 
@@ -412,8 +415,30 @@ A playbook also holds:
 - `escalate`: how a failed spawned task climbs the tiers, `afterFailures`
   times (0 to 5) along a `path` of at least two tiers.
 
-Rules and escalation are stored and checked now; the next phei release applies
-them when a leader spawns.
+**How a team with a playbook spawns.** The leader calls `team_spawn` with a
+spec that names its `kind` and `risk`, and leaves out the agent and the tier:
+
+1. The role is the one named in `role`, the role of the named agent, or else
+   the team's working role: the first that is not `lead`, does not review and
+   has no `for`.
+2. The role's seats must have room. The agent of the role with the fewest
+   unfinished spawns takes the task.
+3. The tier is the leader's when given, else the role's, else (for a role on
+   `by_rule`) the first rule that matches. The task keeps `role` and `rule`
+   (for example `rule 1 (kind docs) → small`).
+
+**After a spawned task ends**:
+
+- A done task goes to the review role as a review task (`reviewOf`), with its
+  branch, commit, report and `done_when`. The reviewer reruns the check and
+  reports done or failed. The task's `reviewState` becomes `pending`, then
+  `passed` or `rejected` (`not_reviewed` when the review could not start).
+- A failed task, a rejected one, or a done one whose check failed when it was
+  run again (checks above), is spawned again on the next tier of `escalate.path`,
+  with the earlier result in its instructions, as long as it failed no more
+  than `afterFailures` times. A rejected or failed-check task becomes `failed`.
+- The leader's result message says what phei did. Comparisons and review tasks
+  are neither reviewed nor escalated.
 
 | Request | What it does |
 |---|---|
@@ -421,14 +446,16 @@ them when a leader spawns.
 | `GET /api/teams/playbooks/{id}` | one, with its earlier versions in `history` (the last 20) |
 | `POST /api/teams/playbooks` `{"name", "spec"}` (admin) | make one; the name is unique among your playbooks |
 | `PUT /api/teams/playbooks/{id}` `{"name", "version", "spec"}` (admin) | save a new version over `version`, the one you read; 409 when someone saved in between. To restore an earlier version, save its `spec` |
-| `DELETE /api/teams/playbooks/{id}` (admin) | remove it; teams started from it keep their copy |
+| `DELETE /api/teams/playbooks/{id}` (admin) | remove it; teams started from it keep their last copy |
 | `POST /api/teams` `{"name", "playbook"}` (admin) | start a standing team from a playbook (below) |
 
 A team started from a playbook gets every role's agents, with the lead role's
 agent first and leading. Its spawn limit is the playbook's `spawn`, or else
-the seats of all roles except `lead`, asking you first. The team keeps a copy
-of the playbook as `playbook` (`id`, `name`, `version`, `spec`), so editing the
-playbook later does not change a running team.
+the seats of all roles except `lead`, asking you first. The team **follows the
+playbook**: each save brings its agents, leader, spawn policy and its copy of
+the playbook (`playbook`: `id`, `name`, `version`, `spec`) up to date, and
+sessions of agents the new version leaves out leave the team. When you delete
+the playbook, the team keeps its last copy.
 
 ## Keeping a team's turns off your phone
 
