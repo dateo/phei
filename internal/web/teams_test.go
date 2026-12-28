@@ -461,3 +461,51 @@ func TestWorkerSessionsOfUsersDoNotCollide(t *testing.T) {
 		}
 	}
 }
+
+// TestTaskCheckAPI: marathon records what running a done task's done_when
+// again gave; a failed check reaches the delegator, and only done tasks are
+// checked.
+func TestTaskCheckAPI(t *testing.T) {
+	srv := startTeams(t)
+	lead := connect(t, srv.URL, "tok-alice", "claude-code")
+	call(t, lead, "team_membership", map[string]any{"action": "start", "name": "shop"})
+	_, reg := api(t, http.MethodPost, srv.URL+"/api/teams/workers", "tok-alice", map[string]any{"name": "box1", "team": "shop"})
+	worker := reg["session_id"].(string)
+	task := call(t, lead, "team_task", map[string]any{"action": "delegate", "title": "Add an index", "instructions": "users.email"})["task"].(map[string]any)
+	url := srv.URL + "/api/teams/tasks/" + task["id"].(string) + "/check"
+
+	if code, _ := api(t, http.MethodPost, url, "tok-alice", map[string]any{"state": "pass"}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("an open task was checked: %d", code)
+	}
+	api(t, http.MethodPost, srv.URL+"/api/teams/workers/"+worker+"/next?wait=1s", "tok-alice", nil)
+	api(t, http.MethodPost, srv.URL+"/api/teams/tasks/"+task["id"].(string)+"/complete", "tok-alice",
+		map[string]any{"session_id": worker, "ok": true, "result": "index added"})
+	call(t, lead, "check_messages", nil) // the result
+
+	if code, _ := api(t, http.MethodPost, url, "tok-alice", map[string]any{"state": "maybe"}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("an unknown state: %d", code)
+	}
+	if code, _ := api(t, http.MethodPost, srv.URL+"/api/teams/tasks/k_nope/check", "tok-alice", map[string]any{"state": "pass"}); code != http.StatusNotFound {
+		t.Fatalf("an unknown task: %d", code)
+	}
+	code, out := api(t, http.MethodPost, url, "tok-alice", map[string]any{"state": "fail", "command": "go test ./...", "commit": "abc123",
+		"exit": 1, "tail": strings.Repeat("x", 5000) + "\nFAIL store"})
+	check, _ := out["check"].(map[string]any)
+	if code != http.StatusOK || check["state"] != "fail" || check["exit"] != float64(1) || len(check["tail"].(string)) > 2000 ||
+		!strings.HasSuffix(check["tail"].(string), "FAIL store") || check["ran"] == nil {
+		t.Fatalf("check: %d %v", code, out)
+	}
+	msgs := call(t, lead, "check_messages", nil)["from_agents"].([]any)
+	if len(msgs) != 1 || !strings.Contains(msgs[0].(map[string]any)["text"].(string), "failed when it was run again: `go test ./...` exited 1 on commit abc123") {
+		t.Fatalf("delegator got %v", msgs)
+	}
+
+	// A passing check replaces it and tells nobody.
+	if code, out := api(t, http.MethodPost, url, "tok-alice", map[string]any{"state": "pass", "command": "go test ./..."}); code != http.StatusOK ||
+		out["check"].(map[string]any)["state"] != "pass" {
+		t.Fatalf("pass: %d %v", code, out)
+	}
+	if msgs, _ := call(t, lead, "check_messages", nil)["from_agents"].([]any); len(msgs) != 0 {
+		t.Fatalf("a pass was told: %v", msgs)
+	}
+}

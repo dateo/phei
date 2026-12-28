@@ -98,6 +98,17 @@ of kind `result`.
   transcript. Lists hold up to 20 lines of up to 500 characters. Free-text
   instructions and results still work.
 
+- **Checks run again.** A spawner that can run code apart from the worker
+  (marathon's broker, with `TEAM_CHECKS=on`) runs a done task's `done_when`
+  again on its commit and records the result with
+  `POST /api/teams/tasks/{id}/check` (admin): `{"state", "command", "commit",
+  "ran", "exit", "tail"}`. `state` is `pass`, `fail`, `error` (it could not
+  run) or `not_runnable` (`done_when` names no command); `tail` keeps the last
+  2000 characters of the output. Only done tasks are checked, a new check
+  replaces the last one, and it shows as `check` on the task. When a check
+  fails, the delegating session gets a note with the command, its exit code
+  and the end of the output.
+
 - **Token budgets.** `team_task delegate` and `team_spawn` take a `budget`
   in tokens. Whoever runs the sessions (marathon's broker) reports what the
   task's sessions used with `POST /api/teams/tasks/{id}/usage` `{"used"}`.

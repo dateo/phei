@@ -2,6 +2,10 @@
 
 ## 2026-12-28
 
+* **New**: [Agent teams](agent-teams.md): checks run again. `POST /api/teams/tasks/{id}/check` (admin) records what running a done task's `done_when` again gave (`pass`, `fail`, `error`, `not_runnable`, with command, commit, exit code and the end of the output) as the task's `check`; a failed check tells the delegator.
+
+## 2026-12-28
+
 * **New**: [Agent teams](agent-teams.md#history-for-measuring-a-team): history for measuring a team. Tasks have `takenAt` and `finishedAt`, teams `leaderTerms` (who led when, and how each term began), and questions held for a leader a `hold` that says how it ended (answered, forwarded, timeout, restart, unreachable). All in `GET /api/teams`.
 
 ## 2026-12-12
