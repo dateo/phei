@@ -237,7 +237,7 @@ func TestMatchRule(t *testing.T) {
 		{spec("change", "high", "a", "b", "c"), TierLarge},
 		{nil, ""},
 	} {
-		if got, _ := matchRule(rules, c.spec); got != c.tier {
+		if got, _, _ := matchRule(rules, c.spec); got != c.tier {
 			t.Errorf("%+v: %q, want %q", c.spec, got, c.tier)
 		}
 	}

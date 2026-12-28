@@ -31,6 +31,7 @@ func (s *Server) teamRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/teams/tasks/{id}/usage", s.admin(s.taskUsage))
 	mux.HandleFunc("POST /api/teams/tasks/{id}/budget", s.admin(s.taskBudget))
 	mux.HandleFunc("POST /api/teams/tasks/{id}/check", s.admin(s.taskCheck))
+	mux.HandleFunc("POST /api/teams/tasks/{id}/move", s.admin(s.moveTask))
 	mux.HandleFunc("GET /api/teams/playbooks", s.authed(s.listPlaybooks))
 	mux.HandleFunc("GET /api/teams/playbooks/{id}", s.authed(s.getPlaybook))
 	mux.HandleFunc("POST /api/teams/playbooks", s.admin(s.savePlaybook))
@@ -339,6 +340,28 @@ func (s *Server) taskCheck(w http.ResponseWriter, r *http.Request, p string) {
 		return
 	}
 	t, err := s.teams.RecordCheck(p, r.PathValue("id"), in)
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	writeJSON(w, t)
+}
+
+// moveTask hands an unfinished spawned task to another agent of its team,
+// {agent, why?}, as the user; it answers the task that goes on (move.go).
+func (s *Server) moveTask(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	var in struct {
+		Agent string `json:"agent"`
+		Why   string `json:"why"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&in); err != nil || in.Agent == "" {
+		writeErr(w, http.StatusBadRequest, "send {\"agent\", \"why\"}")
+		return
+	}
+	t, err := s.teams.Move(p, r.PathValue("id"), in.Agent, in.Why)
 	if err != nil {
 		writeBrokerErr(w, err)
 		return

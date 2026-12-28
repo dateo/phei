@@ -555,3 +555,22 @@ func TestPlaybookAPI(t *testing.T) {
 		t.Fatalf("after delete: %d", code)
 	}
 }
+
+// TestMoveTaskAPI: only an unfinished spawned task moves (teams/move.go has
+// the rest); the request names the agent.
+func TestMoveTaskAPI(t *testing.T) {
+	srv := startTeams(t)
+	lead := connect(t, srv.URL, "tok-alice", "claude-code")
+	call(t, lead, "team_membership", map[string]any{"action": "start", "name": "shop"})
+	task := call(t, lead, "team_task", map[string]any{"action": "delegate", "title": "Add an index", "instructions": "users.email"})["task"].(map[string]any)
+	url := srv.URL + "/api/teams/tasks/" + task["id"].(string) + "/move"
+	if code, _ := api(t, http.MethodPost, url, "tok-alice", map[string]any{}); code != http.StatusBadRequest {
+		t.Fatalf("no agent: %d", code)
+	}
+	if code, _ := api(t, http.MethodPost, url, "tok-alice", map[string]any{"agent": "claude-3"}); code != http.StatusNotFound {
+		t.Fatalf("a delegated task is not spawned: %d", code)
+	}
+	if code, _ := api(t, http.MethodPost, srv.URL+"/api/teams/tasks/k_nope/move", "tok-alice", map[string]any{"agent": "claude-3"}); code != http.StatusNotFound {
+		t.Fatalf("an unknown task: %d", code)
+	}
+}

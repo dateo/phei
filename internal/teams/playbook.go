@@ -76,7 +76,23 @@ type Rule struct {
 	When      RuleWhen `json:"when,omitzero"`
 	Otherwise bool     `json:"otherwise,omitempty"`
 	Tier      string   `json:"tier"`
+	Trial     *Trial   `json:"trial,omitempty"`
 }
+
+// Trial tries another tier on real tasks: every Every-th task the rule
+// matches, counted over all teams on the playbook, runs on Tier instead of
+// the rule's tier and is marked as a trial. A trial task that fails is
+// escalated like any other, so the work still gets done.
+type Trial struct {
+	Tier  string `json:"tier"`
+	Every int    `json:"every"`
+}
+
+// Limits of a trial's Every: from every other task to every tenth.
+const (
+	minTrialEvery = 2
+	maxTrialEvery = 10
+)
 
 // Escalation is how a failed spawned task is tried again: on the next tier
 // of Path, at most AfterFailures times. Zero AfterFailures: never.
@@ -188,6 +204,11 @@ func (s PlaybookSpec) check() (PlaybookSpec, error) {
 			return bad("rule %d: filesLt is not negative", i+1)
 		case !slices.Contains(SpawnTiers, r.Tier):
 			return bad("rule %d: tier is one of %s", i+1, strings.Join(SpawnTiers, ", "))
+		case r.Trial == nil:
+		case !slices.Contains(SpawnTiers, r.Trial.Tier) || r.Trial.Tier == r.Tier:
+			return bad("rule %d: a trial tries another of %s than the rule's tier", i+1, strings.Join(SpawnTiers, ", "))
+		case r.Trial.Every < minTrialEvery || r.Trial.Every > maxTrialEvery:
+			return bad("rule %d: a trial runs every %d-th to %d-th task", i+1, minTrialEvery, maxTrialEvery)
 		}
 	}
 	e := s.Escalate
