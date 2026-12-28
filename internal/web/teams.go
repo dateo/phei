@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"regexp"
@@ -30,6 +31,11 @@ func (s *Server) teamRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/teams/tasks/{id}/usage", s.admin(s.taskUsage))
 	mux.HandleFunc("POST /api/teams/tasks/{id}/budget", s.admin(s.taskBudget))
 	mux.HandleFunc("POST /api/teams/tasks/{id}/check", s.admin(s.taskCheck))
+	mux.HandleFunc("GET /api/teams/playbooks", s.authed(s.listPlaybooks))
+	mux.HandleFunc("GET /api/teams/playbooks/{id}", s.authed(s.getPlaybook))
+	mux.HandleFunc("POST /api/teams/playbooks", s.admin(s.savePlaybook))
+	mux.HandleFunc("PUT /api/teams/playbooks/{id}", s.admin(s.savePlaybook))
+	mux.HandleFunc("DELETE /api/teams/playbooks/{id}", s.admin(s.deletePlaybook))
 }
 
 func (s *Server) noTeams(w http.ResponseWriter) bool {
@@ -213,12 +219,19 @@ func (s *Server) createTeam(w http.ResponseWriter, r *http.Request, p string) {
 		Name        string   `json:"name"`
 		Agents      []string `json:"agents"`
 		LeaderAgent string   `json:"leaderAgent"`
+		Playbook    string   `json:"playbook"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&in); err != nil {
-		writeErr(w, http.StatusBadRequest, "send {\"name\", \"agents\": [...], \"leaderAgent\"}")
+		writeErr(w, http.StatusBadRequest, "send {\"name\", \"agents\": [...], \"leaderAgent\"} or {\"name\", \"playbook\"}")
 		return
 	}
-	t, err := s.teams.CreateStanding(p, in.Name, in.Agents, in.LeaderAgent)
+	var t teams.Team
+	var err error
+	if in.Playbook != "" {
+		t, err = s.teams.CreateFromPlaybook(p, in.Name, in.Playbook)
+	} else {
+		t, err = s.teams.CreateStanding(p, in.Name, in.Agents, in.LeaderAgent)
+	}
 	if err != nil {
 		writeBrokerErr(w, err)
 		return
@@ -351,4 +364,72 @@ func (s *Server) taskBudget(w http.ResponseWriter, r *http.Request, p string) {
 		return
 	}
 	writeJSON(w, t)
+}
+
+// Playbooks (teams/playbook.go): the human's team descriptions, edited in
+// marathon. PUT takes the version it read and answers 409 when another save
+// came in between.
+
+func (s *Server) listPlaybooks(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	out := s.teams.Playbooks(p)
+	if out == nil {
+		out = []teams.Playbook{}
+	}
+	writeJSON(w, out)
+}
+
+func (s *Server) getPlaybook(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	pb, err := s.teams.Playbook(p, r.PathValue("id"))
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	writeJSON(w, pb)
+}
+
+func (s *Server) savePlaybook(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	var in struct {
+		Name    string             `json:"name"`
+		Version int                `json:"version"`
+		Spec    teams.PlaybookSpec `json:"spec"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "send {\"name\", \"version\", \"spec\": {\"roles\": [...], ...}}")
+		return
+	}
+	id := r.PathValue("id")
+	pb, err := s.teams.SavePlaybook(p, id, in.Name, in.Version, in.Spec)
+	if errors.Is(err, teams.ErrStale) {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if id == "" {
+		w.WriteHeader(http.StatusCreated)
+	}
+	_ = json.NewEncoder(w).Encode(pb)
+}
+
+func (s *Server) deletePlaybook(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	if err := s.teams.DeletePlaybook(p, r.PathValue("id")); err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

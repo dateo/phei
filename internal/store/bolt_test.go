@@ -7,6 +7,8 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+
+	"github.com/dateo/phei/internal/teams"
 	"sync"
 	"testing"
 	"time"
@@ -379,5 +381,35 @@ func TestRestartReleasesHeldQuestions(t *testing.T) {
 	qs, _ := b2.Inbox("alice")
 	if len(qs) != 1 || qs[0].HeldBy != "" || qs[0].Hold.By != "lead" || qs[0].Hold.How != broker.HoldRestart || qs[0].Hold.Until.IsZero() {
 		t.Fatalf("after restart: %+v", qs)
+	}
+}
+
+func TestPlaybooksSurviveReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "phei.db")
+	a, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pb := teams.Playbook{ID: "pb_1", Principal: "alice", Name: "feature", Version: 3,
+		Spec:    teams.PlaybookSpec{Roles: []teams.Role{{Name: "lead", Agents: []string{"claude-2"}}}},
+		History: []teams.PlaybookVersion{{Version: 2, Name: "feature"}}}
+	if err := a.PutPlaybook(pb); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	b, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	got, err := b.LoadPlaybooks()
+	if err != nil || len(got) != 1 || got[0].Version != 3 || got[0].Spec.Roles[0].Agents[0] != "claude-2" || len(got[0].History) != 1 {
+		t.Fatalf("after reopen: %+v %v", got, err)
+	}
+	if err := b.DeletePlaybook("pb_1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := b.LoadPlaybooks(); len(got) != 0 {
+		t.Fatalf("after delete: %+v", got)
 	}
 }

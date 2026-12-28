@@ -391,6 +391,45 @@ of the same user cannot send hook events for it, end it, or claim its Claude
 process to act as it (for example as its team's leader). Give each agent its
 own token for this to separate them.
 
+## Playbooks
+
+A playbook describes a team by its **roles** instead of a flat list of agents,
+so you can start the same kind of team again. Each role has its agents (an
+agent is in one role), a model tier (`small`, `default`, `large`, `by_rule`, or
+empty for the agent's default) and a number of seats, which is how many of its
+sessions may run at once (0: one per agent). The role named `lead` has exactly
+one agent, and that agent leads the team. `for` labels what a role is for,
+such as `private-data` for a local agent.
+
+A playbook also holds:
+
+- `flow`: how the team's sessions work (`pstack`, `goal`; marathon applies it);
+- `spawn`: the team's spawn policy (`mode`, `max`), as in `PATCH /api/teams/{team}`;
+- `rules`: they propose a tier from what a task is, and the first match wins.
+  `when` matches a `kind` (docs, change, bug, infra, research), a `risk` (low,
+  high) or `filesLt` (fewer entries in the spec's scope). The last rule may be
+  `otherwise`;
+- `escalate`: how a failed spawned task climbs the tiers, `afterFailures`
+  times (0 to 5) along a `path` of at least two tiers.
+
+Rules and escalation are stored and checked now; the next phei release applies
+them when a leader spawns.
+
+| Request | What it does |
+|---|---|
+| `GET /api/teams/playbooks` | your playbooks, by name |
+| `GET /api/teams/playbooks/{id}` | one, with its earlier versions in `history` (the last 20) |
+| `POST /api/teams/playbooks` `{"name", "spec"}` (admin) | make one; the name is unique among your playbooks |
+| `PUT /api/teams/playbooks/{id}` `{"name", "version", "spec"}` (admin) | save a new version over `version`, the one you read; 409 when someone saved in between. To restore an earlier version, save its `spec` |
+| `DELETE /api/teams/playbooks/{id}` (admin) | remove it; teams started from it keep their copy |
+| `POST /api/teams` `{"name", "playbook"}` (admin) | start a standing team from a playbook (below) |
+
+A team started from a playbook gets every role's agents, with the lead role's
+agent first and leading. Its spawn limit is the playbook's `spawn`, or else
+the seats of all roles except `lead`, asking you first. The team keeps a copy
+of the playbook as `playbook` (`id`, `name`, `version`, `spec`), so editing the
+playbook later does not change a running team.
+
 ## Keeping a team's turns off your phone
 
 Every turn of a session is a run, and a team's sessions take many turns

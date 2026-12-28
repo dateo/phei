@@ -85,6 +85,9 @@ type Team struct {
 	LeaderAgent string   `json:"leaderAgent,omitempty"`
 	// Spawn is how its leader may start sessions on its agents (spawn.go).
 	Spawn SpawnPolicy `json:"spawn,omitzero"`
+	// Playbook is the copy of the playbook the team was started from
+	// (playbook.go); nil for a team made without one.
+	Playbook *TeamPlaybook `json:"playbook,omitempty"`
 	// LeaderTerms is who led the team when, oldest first, the last
 	// maxLeaderTerms of them; the current term has no End.
 	LeaderTerms []LeaderTerm `json:"leaderTerms,omitempty"`
@@ -253,6 +256,9 @@ type Store interface {
 	PutTask(Task) error
 	DeleteTask(id string) error
 	LoadTasks() ([]Task, error)
+	PutPlaybook(Playbook) error
+	DeletePlaybook(id string) error
+	LoadPlaybooks() ([]Playbook, error)
 }
 
 // Manager holds every user's teams.
@@ -286,7 +292,8 @@ type Manager struct {
 
 	mu        sync.Mutex
 	teams     map[string]*Team
-	bySession map[string]string // session → team
+	playbooks map[string]*Playbook // by id (playbook.go)
+	bySession map[string]string    // session → team
 	tasks     map[string]*Task
 	info      map[string]*Info
 	asked     map[string]bool   // sessions phei asked the human to join a team
@@ -305,7 +312,7 @@ func New(b *broker.Broker, store Store, log *slog.Logger) (*Manager, error) {
 		SpawnWait: 24 * time.Hour, SpawnStartWait: 10 * time.Minute, SpawnGone: 24 * time.Hour,
 		CompactLimit: 3, FailLimit: 4,
 		spawnedFor: map[string]bool{},
-		teams:      map[string]*Team{}, bySession: map[string]string{}, tasks: map[string]*Task{},
+		teams:      map[string]*Team{}, bySession: map[string]string{}, tasks: map[string]*Task{}, playbooks: map[string]*Playbook{},
 		info: map[string]*Info{}, asked: map[string]bool{}, wake: make(chan struct{}),
 	}
 	if store == nil {
@@ -321,6 +328,13 @@ func New(b *broker.Broker, store Store, log *slog.Logger) (*Manager, error) {
 		for _, mem := range t.Members {
 			m.bySession[mem.SessionID] = t.ID
 		}
+	}
+	playbooks, err := store.LoadPlaybooks()
+	if err != nil {
+		return nil, fmt.Errorf("load playbooks: %w", err)
+	}
+	for i := range playbooks {
+		m.playbooks[playbooks[i].ID] = &playbooks[i]
 	}
 	tasks, err := store.LoadTasks()
 	if err != nil {

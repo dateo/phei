@@ -509,3 +509,49 @@ func TestTaskCheckAPI(t *testing.T) {
 		t.Fatalf("a pass was told: %v", msgs)
 	}
 }
+
+// TestPlaybookAPI: the human keeps playbooks, saves versions over the one
+// they read, and starts a standing team from one.
+func TestPlaybookAPI(t *testing.T) {
+	srv := startTeams(t)
+	spec := map[string]any{
+		"flow":  map[string]any{"pstack": true},
+		"roles": []map[string]any{{"name": "lead", "agents": []string{"claude-code"}}, {"name": "builder", "agents": []string{"codex"}, "tier": "by_rule", "seats": 2}},
+		"rules": []map[string]any{{"when": map[string]any{"kind": "docs"}, "tier": "small"}, {"otherwise": true, "tier": "default"}},
+	}
+	base := srv.URL + "/api/teams/playbooks"
+	if code, out := api(t, http.MethodGet, base, "tok-alice", nil); code != http.StatusOK || len(out) != 0 {
+		t.Fatalf("empty list: %d %v", code, out)
+	}
+	code, pb := api(t, http.MethodPost, base, "tok-alice", map[string]any{"name": "feature", "spec": spec})
+	if code != http.StatusCreated || pb["version"] != float64(1) {
+		t.Fatalf("create: %d %v", code, pb)
+	}
+	id := pb["id"].(string)
+	if code, out := api(t, http.MethodPost, base, "tok-alice", map[string]any{"name": "x", "spec": map[string]any{"roles": []any{}}}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("no roles: %d %v", code, out)
+	}
+	if code, out := api(t, http.MethodPut, base+"/"+id, "tok-alice", map[string]any{"name": "feature", "version": 1, "spec": spec}); code != http.StatusOK || out["version"] != float64(2) {
+		t.Fatalf("save: %d %v", code, out)
+	}
+	if code, _ := api(t, http.MethodPut, base+"/"+id, "tok-alice", map[string]any{"name": "feature", "version": 1, "spec": spec}); code != http.StatusConflict {
+		t.Fatalf("a stale save: %d", code)
+	}
+	if code, out := api(t, http.MethodGet, base+"/"+id, "tok-alice", nil); code != http.StatusOK || len(out["history"].([]any)) != 1 {
+		t.Fatalf("get: %d %v", code, out)
+	}
+
+	code, team := api(t, http.MethodPost, srv.URL+"/api/teams", "tok-alice", map[string]any{"name": "shop", "playbook": id})
+	if code != http.StatusCreated || team["leaderAgent"] != "claude-code" || team["playbook"].(map[string]any)["version"] != float64(2) {
+		t.Fatalf("team from the playbook: %d %v", code, team)
+	}
+	if code, _ := api(t, http.MethodPost, srv.URL+"/api/teams", "tok-alice", map[string]any{"name": "shop2", "playbook": "pb_nope"}); code != http.StatusNotFound {
+		t.Fatalf("an unknown playbook: %d", code)
+	}
+	if code, _ := api(t, http.MethodDelete, base+"/"+id, "tok-alice", nil); code != http.StatusNoContent {
+		t.Fatalf("delete: %d", code)
+	}
+	if code, _ := api(t, http.MethodGet, base+"/"+id, "tok-alice", nil); code != http.StatusNotFound {
+		t.Fatalf("after delete: %d", code)
+	}
+}

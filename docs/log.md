@@ -2,10 +2,8 @@
 
 ## 2026-12-28
 
+* **New**: [Agent teams](agent-teams.md#playbooks): playbooks. You keep team descriptions by role (agents, tier, seats), with rules that propose a tier from a task's kind, risk and size, and an escalation path. Each save is a new version, and the last 20 are kept. `GET/POST /api/teams/playbooks`, `GET/PUT/DELETE /api/teams/playbooks/{id}` (PUT answers 409 over a newer version), and `POST /api/teams` `{"name", "playbook"}` starts a standing team from one, which keeps a copy of it.
 * **New**: [Agent teams](agent-teams.md): checks run again. `POST /api/teams/tasks/{id}/check` (admin) records what running a done task's `done_when` again gave (`pass`, `fail`, `error`, `not_runnable`, with command, commit, exit code and the end of the output) as the task's `check`; a failed check tells the delegator.
-
-## 2026-12-28
-
 * **New**: [Agent teams](agent-teams.md#history-for-measuring-a-team): history for measuring a team. Tasks have `takenAt` and `finishedAt`, teams `leaderTerms` (who led when, and how each term began), and questions held for a leader a `hold` that says how it ended (answered, forwarded, timeout, restart, unreachable). All in `GET /api/teams`.
 
 ## 2026-12-12
