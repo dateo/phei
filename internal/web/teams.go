@@ -32,6 +32,7 @@ func (s *Server) teamRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/teams/tasks/{id}/budget", s.admin(s.taskBudget))
 	mux.HandleFunc("POST /api/teams/tasks/{id}/check", s.admin(s.taskCheck))
 	mux.HandleFunc("POST /api/teams/tasks/{id}/move", s.admin(s.moveTask))
+	mux.HandleFunc("POST /api/teams/{team}/tasks", s.admin(s.assignTask))
 	mux.HandleFunc("GET /api/teams/playbooks", s.authed(s.listPlaybooks))
 	mux.HandleFunc("GET /api/teams/playbooks/{id}", s.authed(s.getPlaybook))
 	mux.HandleFunc("POST /api/teams/playbooks", s.admin(s.savePlaybook))
@@ -362,6 +363,30 @@ func (s *Server) moveTask(w http.ResponseWriter, r *http.Request, p string) {
 		return
 	}
 	t, err := s.teams.Move(p, r.PathValue("id"), in.Agent, in.Why)
+	if err != nil {
+		writeBrokerErr(w, err)
+		return
+	}
+	writeJSON(w, t)
+}
+
+// assignTask gives a standing team's leader a task from the user,
+// {title, spec: {goal, doneWhen, ...}, root}; root is the folder to start the
+// leader in when no leader session runs.
+func (s *Server) assignTask(w http.ResponseWriter, r *http.Request, p string) {
+	if s.noTeams(w) {
+		return
+	}
+	var in struct {
+		Title string          `json:"title"`
+		Spec  *teams.TaskSpec `json:"spec"`
+		Root  string          `json:"root"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "send {\"title\", \"spec\": {\"goal\", \"doneWhen\"}, \"root\"}")
+		return
+	}
+	t, err := s.teams.Assign(p, r.PathValue("team"), in.Title, in.Spec, in.Root)
 	if err != nil {
 		writeBrokerErr(w, err)
 		return

@@ -19,7 +19,7 @@ func (m *Manager) Move(principal, id, agent, why string) (Task, error) {
 	agent, why = strings.TrimSpace(agent), cleanLine(why, 300)
 	m.mu.Lock()
 	old, ok := m.tasks[id]
-	if !ok || old.Principal != principal || !unfinishedSpawn(old) {
+	if !ok || old.Principal != principal || !holdsPlace(old) {
 		m.mu.Unlock()
 		return Task{}, fmt.Errorf("%w: no unfinished spawned task %s", ErrNotFound, id)
 	}
@@ -64,7 +64,7 @@ func (m *Manager) Move(principal, id, agent, why string) (Task, error) {
 	}
 	next := &Task{Principal: before.Principal, From: before.From, FromAgent: before.FromAgent, Title: before.Title, Instructions: instructions,
 		SpawnAgent: agent, Root: before.Root, Tier: before.Tier, EscalatedFrom: before.EscalatedFrom, Spec: before.Spec, Budget: before.Budget,
-		Trial: before.Trial, ReviewOf: before.ReviewOf, MovedFrom: before.ID}
+		Trial: before.Trial, ReviewOf: before.ReviewOf, MovedFrom: before.ID, Parent: before.Parent}
 	nt, err := m.launch(t, next, before.Role, true, true)
 	m.mu.Lock()
 	if err != nil {

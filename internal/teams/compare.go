@@ -39,7 +39,7 @@ func (m *Manager) SpawnCompare(principal, sid, agent, title, instructions string
 		m.mu.Lock()
 		n := 0
 		for _, other := range m.tasks {
-			if other.TeamID == t.ID && unfinishedSpawn(other) {
+			if other.TeamID == t.ID && holdsPlace(other) {
 				n++
 			}
 		}

@@ -368,6 +368,26 @@ conversation), also after an MCP reconnect; only a connection naming the same ag
 (`X-Phei-Agent`) is linked. Without it, an agent started for a team
 (`$PHEI_TEAM`) does not see its team through MCP.
 
+### Tasks for the leader
+
+The human gives a standing team a task with
+`POST /api/teams/{team}/tasks` `{"title", "spec": {"goal", "doneWhen", ...}, "root"?}`
+(admin). The task is for the leader (`lead: true`):
+
+- **A leader session runs:** it gets the task as a message (`to` is that
+  session) and takes it with `team_task` (action `take`).
+- **No leader session runs:** phei asks the spawner to start the team's leader
+  agent (or its first agent that is no worker) in a worktree of `root`, a git
+  repository; without `root` the request is refused. The started session takes
+  the task and the lead, pinned. No approval is asked, since the human asked,
+  and the task holds none of the team's spawn places.
+
+While the leader works on a lead task, the tasks it hands out with `team_spawn`
+and `team_task` (delegate) carry it as `parent`, and so do their retries,
+reviews and moves. A lead task can't be moved. When the leader reports it done
+or failed, or its session can't be started, the human gets a report
+("Team shop: Login page done") with the result.
+
 ### Who may change teams
 
 With **`admin_sha256`** set for a user, only those tokens (for example a UI

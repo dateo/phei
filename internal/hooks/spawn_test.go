@@ -231,3 +231,30 @@ func TestSpawnedSessionNeverLeadsAfterItsTask(t *testing.T) {
 		t.Fatalf("a spawned session without its task took the lead: %+v", team)
 	}
 }
+
+// A session phei started for the human's task for the leader takes the
+// lead, pinned, and works on that task.
+func TestSessionStartedForALeadTaskLeads(t *testing.T) {
+	f := spawnSetup(t)
+	f.tm.Leave("lead")
+	task, err := f.tm.Assign("alice", f.team.ID, "Login page", &teams.TaskSpec{Goal: "Ship it.", DoneWhen: "go test ./... passes"}, "/src/shop")
+	if err != nil || task.SpawnAgent != "claude-1" {
+		t.Fatalf("assign: %+v %v", task, err)
+	}
+	for deadline := time.Now().Add(2 * time.Second); f.tm.Task(task.ID).Status != teams.TaskSpawning; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("not spawning: %+v", f.tm.Task(task.ID))
+		}
+	}
+	out := f.hook("s1", "claude-1", task.ID, "SessionStart", nil, 0)
+	team, _ := f.tm.TeamOf("cc-s1")
+	if team.Leader() != "cc-s1" || team.Pinned != "cc-s1" {
+		t.Fatalf("the lead task's session does not lead: %+v", team)
+	}
+	if got := f.tm.Task(task.ID); got.Status != teams.TaskAssigned || got.Assignee != "cc-s1" {
+		t.Fatalf("task: %+v", got)
+	}
+	if ctx := hookContext(out); !strings.Contains(ctx, "you are its leader") || !strings.Contains(ctx, task.ID) {
+		t.Fatalf("context: %q", ctx)
+	}
+}
