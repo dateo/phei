@@ -101,6 +101,23 @@ type Answer struct {
 }
 
 // QuestionView is a question as clients see it.
+// How a question's hold with a team leader ended (Hold.How).
+const (
+	HoldAnswered    = "answered"    // settled while held: by the leader, or the human anyway
+	HoldForwarded   = "forwarded"   // the leader sent it on to the human
+	HoldTimeout     = "timeout"     // the leader did not settle it in time
+	HoldRestart     = "restart"     // phei restarted while it was held
+	HoldUnreachable = "unreachable" // the leader could not be told of it
+)
+
+// Hold is the time a question waited with a team leader.
+type Hold struct {
+	By    string    `json:"by"` // the leader's session
+	Since time.Time `json:"since"`
+	Until time.Time `json:"until,omitzero"`
+	How   string    `json:"how,omitempty"`
+}
+
 type QuestionView struct {
 	ID        string          `json:"id"`
 	SessionID string          `json:"sessionId"`
@@ -117,6 +134,9 @@ type QuestionView struct {
 	// HeldBy is the team leader's session the question waits with before it
 	// goes to the human; "" once it went out.
 	HeldBy string `json:"heldBy,omitempty"`
+	// Hold is the question's time with the team leader, kept after it ended;
+	// zero for a question that was never held.
+	Hold Hold `json:"hold,omitzero"`
 	// Source is AskRequest.Source: "" for an agent's own question.
 	Source  string     `json:"source,omitempty"`
 	Created time.Time  `json:"created"`

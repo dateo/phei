@@ -203,7 +203,7 @@ func (b *Broker) resume(q *question, now time.Time) {
 	if q.HeldBy != "" {
 		// The leader it waited with is gone with the restart: it goes out now.
 		b.mu.Unlock()
-		_, _ = b.Release(q.ID, "")
+		_, _ = b.Release(q.ID, "", HoldRestart)
 		return
 	}
 	lifetime := q.Expires.Sub(q.Created)

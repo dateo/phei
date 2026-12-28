@@ -359,3 +359,25 @@ func TestUsagePersists(t *testing.T) {
 		t.Fatalf("after reopening: %d", got)
 	}
 }
+
+// TestRestartReleasesHeldQuestions: a question held for a team leader goes
+// out to the human when phei restarts, and its hold says so.
+func TestRestartReleasesHeldQuestions(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	b1 := e.start()
+	if _, err := b1.OpenSession("s1", "alice", "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	q, err := b1.Ask(ctx, "s1", broker.AskRequest{Prompt: "Ship?", Kind: driver.KindConfirm, HoldFor: "lead"})
+	if err != nil || q.HeldBy != "lead" || q.Hold.By != "lead" {
+		t.Fatalf("held: %+v %v", q, err)
+	}
+	b1.Close()
+
+	b2 := e.start()
+	qs, _ := b2.Inbox("alice")
+	if len(qs) != 1 || qs[0].HeldBy != "" || qs[0].Hold.By != "lead" || qs[0].Hold.How != broker.HoldRestart || qs[0].Hold.Until.IsZero() {
+		t.Fatalf("after restart: %+v", qs)
+	}
+}

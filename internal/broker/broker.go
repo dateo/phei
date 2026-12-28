@@ -495,7 +495,7 @@ func (b *Broker) Ask(ctx context.Context, sessionID string, req AskRequest) (Que
 			ID: newID("q"), SessionID: s.ID, Agent: s.Agent, Principal: s.Principal,
 			Prompt: req.Prompt, Kind: req.Kind, Options: req.Options, Schema: req.Schema,
 			Surface: req.Surface, Default: req.Default, Urgency: normUrgency(req.Urgency),
-			Sensitive: req.Sensitive, HeldBy: req.HoldFor, Source: req.Source, Created: now, Expires: now.Add(req.Timeout), Status: StatusPending,
+			Sensitive: req.Sensitive, HeldBy: req.HoldFor, Hold: newHold(req.HoldFor, now), Source: req.Source, Created: now, Expires: now.Add(req.Timeout), Status: StatusPending,
 		},
 		done:      make(chan struct{}),
 		onTimeout: req.OnTimeout,
@@ -532,9 +532,24 @@ func (b *Broker) dispatch(q *question, view QuestionView) {
 	b.mu.Unlock()
 }
 
+func newHold(by string, now time.Time) Hold {
+	if by == "" {
+		return Hold{}
+	}
+	return Hold{By: by, Since: now}
+}
+
+// endHold records how q's hold ended, once.
+func (q *question) endHold(how string, now time.Time) {
+	if q.Hold.By != "" && q.Hold.Until.IsZero() {
+		q.Hold.Until, q.Hold.How = now, how
+	}
+}
+
 // Release sends a question held for a team leader to the human, with the
-// leader's note if any. A question already out or settled is left alone.
-func (b *Broker) Release(id, note string) (QuestionView, error) {
+// leader's note if any; how says why (HoldForwarded, HoldTimeout, ...). A
+// question already out or settled is left alone.
+func (b *Broker) Release(id, note, how string) (QuestionView, error) {
 	b.mu.Lock()
 	q, ok := b.questions[id]
 	if !ok {
@@ -547,6 +562,7 @@ func (b *Broker) Release(id, note string) (QuestionView, error) {
 		return view, nil
 	}
 	q.HeldBy = ""
+	q.endHold(how, b.now())
 	if note = strings.TrimSpace(note); note != "" {
 		q.Prompt += "\n\n(The team leader adds: " + note + ")"
 	}
@@ -859,6 +875,7 @@ func (b *Broker) settle(q *question, status string, a *Answer) (QuestionView, er
 	}
 	now := b.now()
 	q.Status, q.Answer, q.Settled = status, a, &now
+	q.endHold(HoldAnswered, now)
 	for _, t := range q.timers {
 		t.Stop()
 	}

@@ -85,6 +85,58 @@ type Team struct {
 	LeaderAgent string   `json:"leaderAgent,omitempty"`
 	// Spawn is how its leader may start sessions on its agents (spawn.go).
 	Spawn SpawnPolicy `json:"spawn,omitzero"`
+	// LeaderTerms is who led the team when, oldest first, the last
+	// maxLeaderTerms of them; the current term has no End.
+	LeaderTerms []LeaderTerm `json:"leaderTerms,omitempty"`
+	// leadHow says how the next change of leader came about; saveTeam
+	// writes it into the new term.
+	leadHow string
+}
+
+// How a leader term began (LeaderTerm.How).
+const (
+	LeadFounded  = "founded"  // the first leader, or the team had none
+	LeadHuman    = "human"    // the human chose it (SetLeader, a standing team's leader agent)
+	LeadHandover = "handover" // the leader handed the lead on
+	LeadTakeover = "takeover" // a member took over a silent leader
+	LeadElected  = "elected"  // phei chose it when the leader's session ended
+)
+
+const maxLeaderTerms = 50
+
+// LeaderTerm is one session's time as the team's leader.
+type LeaderTerm struct {
+	SessionID string    `json:"sessionId"`
+	Agent     string    `json:"agent"`
+	How       string    `json:"how"`
+	Start     time.Time `json:"start"`
+	End       time.Time `json:"end,omitzero"`
+}
+
+// trackLeader ends the current leader term and starts the next one when
+// the leader changed since the last term.
+func (t *Team) trackLeader(now time.Time) {
+	how := cmp.Or(t.leadHow, LeadFounded)
+	t.leadHow = ""
+	leader := t.Leader()
+	n := len(t.LeaderTerms)
+	if n > 0 && t.LeaderTerms[n-1].End.IsZero() {
+		if t.LeaderTerms[n-1].SessionID == leader {
+			return
+		}
+		t.LeaderTerms[n-1].End = now
+	}
+	if leader == "" {
+		return
+	}
+	agent := ""
+	if mem := t.member(leader); mem != nil {
+		agent = mem.Agent
+	}
+	t.LeaderTerms = append(t.LeaderTerms, LeaderTerm{SessionID: leader, Agent: agent, How: how, Start: now})
+	if len(t.LeaderTerms) > maxLeaderTerms {
+		t.LeaderTerms = slices.Clone(t.LeaderTerms[len(t.LeaderTerms)-maxLeaderTerms:])
+	}
 }
 
 // Leader is the team's leading session, or "".
@@ -102,6 +154,7 @@ func (t *Team) clone() Team {
 	c := *t
 	c.Members = slices.Clone(t.Members)
 	c.Agents = slices.Clone(t.Agents)
+	c.LeaderTerms = slices.Clone(t.LeaderTerms)
 	if c.Standing() {
 		c.Spawn = c.Spawn.withDefaults()
 	}
@@ -165,6 +218,11 @@ type Task struct {
 	FailAllow    int       `json:"failAllow,omitempty"`
 	Created      time.Time `json:"created"`
 	Updated      time.Time `json:"updated"`
+	// TakenAt is when its current assignee took it (zero while nobody has
+	// it), FinishedAt when it ended as done, failed or cancelled. Updated
+	// moves on every change; these two say how long the work took.
+	TakenAt    time.Time `json:"takenAt,omitzero"`
+	FinishedAt time.Time `json:"finishedAt,omitzero"`
 }
 
 // Info is what phei knows about an agent session beyond the broker: where
@@ -293,6 +351,7 @@ func newID(prefix string) string {
 }
 
 func (m *Manager) saveTeam(t *Team) {
+	t.trackLeader(time.Now())
 	if m.store == nil {
 		return
 	}
@@ -570,6 +629,10 @@ func (m *Manager) Lead(principal, sid, to string) (Team, error) {
 		t.Members[i].Role = RoleMember
 	}
 	nm.Role = RoleLeader
+	t.leadHow = LeadTakeover
+	if to != "" && to != sid {
+		t.leadHow = LeadHandover
+	}
 	m.saveTeam(t)
 	return t.clone(), nil
 }
@@ -645,6 +708,7 @@ func (m *Manager) SetLeader(principal, team, sid string, pin bool) (Team, error)
 	if pin {
 		t.Pinned = sid
 	}
+	t.leadHow = LeadHuman
 	m.saveTeam(t)
 	view := t.clone()
 	m.mu.Unlock()
@@ -704,6 +768,7 @@ func (m *Manager) elect(id string) {
 	if tt.Pinned != next {
 		tt.Pinned = "" // the human's choice is gone
 	}
+	tt.leadHow = LeadElected
 	m.saveTeam(tt)
 	m.mu.Unlock()
 	if next != "" {
@@ -765,10 +830,10 @@ func (m *Manager) Held(q broker.QuestionView) {
 	text += fmt.Sprintf("\nAnswer it with team_question (action answer) if you know the answer for sure, or forward it to the human "+
 		"(action forward, with a note if that helps). After %s it goes to the human by itself.", m.LeaderWait)
 	if _, err := m.b.SendAgentMessage(q.SessionID, q.HeldBy, broker.AgentMessage{Kind: broker.MsgQuestion, Text: text, QuestionID: q.ID}); err != nil {
-		_, _ = m.b.Release(q.ID, "")
+		_, _ = m.b.Release(q.ID, "", broker.HoldUnreachable)
 		return
 	}
-	time.AfterFunc(m.LeaderWait, func() { _, _ = m.b.Release(q.ID, "") })
+	time.AfterFunc(m.LeaderWait, func() { _, _ = m.b.Release(q.ID, "", broker.HoldTimeout) })
 }
 
 // AnswerQuestion answers a subordinate's question as its leader.
@@ -785,7 +850,7 @@ func (m *Manager) ForwardQuestion(principal, sid, qid, note string) (broker.Ques
 	if _, err := m.leaderOf(principal, sid, qid); err != nil {
 		return broker.QuestionView{}, err
 	}
-	return m.b.Release(qid, note)
+	return m.b.Release(qid, note, broker.HoldForwarded)
 }
 
 func (m *Manager) leaderOf(principal, sid, qid string) (broker.QuestionView, error) {
@@ -895,7 +960,8 @@ func (m *Manager) Take(sid, id string) (Task, error) {
 		}
 		return Task{}, fmt.Errorf("%w: no open task", ErrNotFound)
 	}
-	task.Status, task.Assignee, task.Attempts, task.Updated = TaskAssigned, sid, task.Attempts+1, time.Now()
+	now := time.Now()
+	task.Status, task.Assignee, task.Attempts, task.Updated, task.TakenAt = TaskAssigned, sid, task.Attempts+1, now, now
 	m.saveTask(task)
 	return *task, nil
 }
@@ -952,7 +1018,8 @@ func (m *Manager) Complete(sid, id string, ok bool, result string, report *TaskR
 		return m.Task(id), nil
 	}
 	m.mu.Lock()
-	t.Status, t.Result, t.Report, t.Updated = TaskFailed, strings.TrimSpace(result), report, time.Now()
+	now := time.Now()
+	t.Status, t.Result, t.Report, t.Updated, t.FinishedAt = TaskFailed, strings.TrimSpace(result), report, now, now
 	if ok {
 		t.Status = TaskDone
 	}
@@ -1011,7 +1078,7 @@ func (m *Manager) Reoffer(sid, why string) {
 	var moved []Task
 	for _, t := range m.tasks {
 		if t.Assignee == sid && t.Status == TaskAssigned && t.SpawnAgent == "" {
-			t.Status, t.Assignee, t.Note, t.Updated = TaskOpen, "", why, time.Now()
+			t.Status, t.Assignee, t.Note, t.Updated, t.TakenAt = TaskOpen, "", why, time.Now(), time.Time{}
 			if t.To == sid {
 				t.To = ""
 			}
@@ -1051,7 +1118,8 @@ func (m *Manager) NextTask(ctx context.Context, sid string, wait time.Duration) 
 			task = m.next(sid, "")
 		}
 		if task != nil {
-			task.Status, task.Assignee, task.Attempts, task.Updated = TaskAssigned, sid, task.Attempts+1, time.Now()
+			now := time.Now()
+			task.Status, task.Assignee, task.Attempts, task.Updated, task.TakenAt = TaskAssigned, sid, task.Attempts+1, now, now
 			m.saveTask(task)
 			view := *task
 			m.mu.Unlock()

@@ -1,5 +1,9 @@
 # Documentation update log
 
+## 2026-12-28
+
+* **New**: [Agent teams](agent-teams.md#history-for-measuring-a-team): history for measuring a team. Tasks have `takenAt` and `finishedAt`, teams `leaderTerms` (who led when, and how each term began), and questions held for a leader a `hold` that says how it ended (answered, forwarded, timeout, restart, unreachable). All in `GET /api/teams`.
+
 ## 2026-12-12
 
 * **New**: README: `POST /api/reports` sends the user a finished notice (one notification, as at a run's end) under the session `phei-report-<source>`, for services such as marathon's weekly token summary. Admin only.
