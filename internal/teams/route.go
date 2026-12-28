@@ -30,7 +30,7 @@ const (
 	ReviewNotReviewed = "not_reviewed"
 )
 
-type route struct{ agent, role, tier, rule string }
+type route struct{ agent, role, tier, rule, trial string }
 
 // route picks agent, role and tier for a new spawn in team t; m.mu held.
 func (m *Manager) route(t Team, agent, role, tier string, tierSet bool, spec *TaskSpec) (route, error) {
@@ -88,7 +88,13 @@ func (m *Manager) route(t Team, agent, role, tier string, tierSet bool, spec *Ta
 	switch {
 	case tierSet:
 	case r.Tier == TierByRule:
-		out.tier, out.rule = matchRule(pb.Rules, spec)
+		var i int
+		out.tier, out.rule, i = matchRule(pb.Rules, spec)
+		if i >= 0 && pb.Rules[i].Trial != nil && m.trialTurn(t.Playbook.ID, pb.Rules[i]) {
+			tr := pb.Rules[i].Trial
+			out.tier, out.trial = tr.Tier, tr.Tier
+			out.rule += fmt.Sprintf(" · trial of %s, every %d tasks", tr.Tier, tr.Every)
+		}
 	case r.Tier != "":
 		out.tier, out.rule = r.Tier, "role "+r.Name
 	default:
@@ -136,9 +142,26 @@ func roleNames(pb PlaybookSpec) string {
 	return strings.Join(out, ", ")
 }
 
-// matchRule is the tier the first matching rule gives a task, and which
-// rule it was; without a match, the default tier.
-func matchRule(rules []Rule, spec *TaskSpec) (tier, rule string) {
+// trialTurn tells whether the next task rule r matches runs as its trial:
+// every Every-th one, counted over the teams on playbook pb; m.mu held.
+// Tasks are counted by the rule's conditions (its text in Task.Rule), so
+// reordering the rules keeps the count; escalations are not counted.
+func (m *Manager) trialTurn(pb string, r Rule) bool {
+	key := "(" + r.describe() + ")"
+	n := 0
+	for _, k := range m.tasks {
+		if k.EscalatedFrom == "" && k.ReviewOf == "" && k.MovedFrom == "" && strings.Contains(k.Rule, key) {
+			if t := m.teams[k.TeamID]; t != nil && t.Playbook != nil && t.Playbook.ID == pb {
+				n++
+			}
+		}
+	}
+	return (n+1)%r.Trial.Every == 0
+}
+
+// matchRule is the tier the first matching rule gives a task, which rule it
+// was and its index; without a match, the default tier and -1.
+func matchRule(rules []Rule, spec *TaskSpec) (tier, rule string, index int) {
 	var kind, risk string
 	files := 0
 	if spec != nil {
@@ -149,9 +172,9 @@ func matchRule(rules []Rule, spec *TaskSpec) (tier, rule string) {
 		if !r.Otherwise && (w.Kind != "" && w.Kind != kind || w.Risk != "" && w.Risk != risk || w.FilesLt > 0 && (files == 0 || files >= w.FilesLt)) {
 			continue
 		}
-		return r.Tier, fmt.Sprintf("rule %d (%s) → %s", i+1, r.describe(), r.Tier)
+		return r.Tier, fmt.Sprintf("rule %d (%s) → %s", i+1, r.describe(), r.Tier), i
 	}
-	return "", "no rule matched → default"
+	return "", "no rule matched → default", -1
 }
 
 func (r Rule) describe() string {
@@ -174,8 +197,12 @@ func (r Rule) describe() string {
 // launch stores a new spawned task of team t and has its session asked for
 // or started. task carries what the caller decided; with a playbook, route
 // fills in agent, role and tier.
-func (m *Manager) launch(t Team, task *Task, role string, tierSet bool) (Task, error) {
+// approved skips asking the human, who already decided (Move).
+func (m *Manager) launch(t Team, task *Task, role string, tierSet, approved bool) (Task, error) {
 	policy := t.Spawn.withDefaults()
+	if approved {
+		policy.Mode = SpawnFree
+	}
 	m.failVanished(t.ID)
 	now := time.Now()
 	task.ID, task.TeamID, task.Created, task.Updated, task.Status = newID("k"), t.ID, now, now, TaskSpawning
@@ -199,7 +226,7 @@ func (m *Manager) launch(t Team, task *Task, role string, tierSet bool) (Task, e
 			m.mu.Unlock()
 			return Task{}, err
 		}
-		task.SpawnAgent, task.Role, task.Tier, task.Rule = r.agent, r.role, r.tier, r.rule
+		task.SpawnAgent, task.Role, task.Tier, task.Rule, task.Trial = r.agent, r.role, r.tier, r.rule, r.trial
 	}
 	m.tasks[task.ID] = task
 	m.saveTask(task)
@@ -269,7 +296,7 @@ func (m *Manager) startReview(t Team, task Task) string {
 		"phei then has the task tried again. Change nothing yourself.\n\nThe task asked:\n"+cleanLine(task.Instructions, handoffText), spec)
 	review := &Task{Principal: task.Principal, From: task.From, FromAgent: task.FromAgent, Title: cleanLine("Review: "+task.Title, 200),
 		Instructions: instructions, Root: task.Root, Spec: spec, ReviewOf: task.ID}
-	rt, err := m.launch(t, review, rr.Name, false)
+	rt, err := m.launch(t, review, rr.Name, false, false)
 	state, note := ReviewPending, ""
 	if err != nil {
 		state, note = ReviewNotReviewed, fmt.Sprintf("\n\nphei could not start its review: %v", err)
@@ -375,7 +402,7 @@ func (m *Manager) escalate(t Team, task Task, why string) string {
 		agent = task.SpawnAgent // not in a role: the same agent again
 	}
 	again.SpawnAgent = agent
-	nt, err := m.launch(t, again, task.Role, true)
+	nt, err := m.launch(t, again, task.Role, true, false)
 	if err != nil {
 		return fmt.Sprintf("\n\nphei could not try it again on the %s tier: %v", next, err)
 	}

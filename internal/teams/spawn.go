@@ -196,7 +196,7 @@ func (m *Manager) Spawn(principal, sid, agent, title, instructions string, opts 
 	s, _ := m.session(principal, sid)
 	task := &Task{Principal: principal, From: sid, FromAgent: s.Agent, Title: title, Instructions: instructions, SpawnAgent: agent, Root: root,
 		Tier: opts.Tier, EscalatedFrom: opts.EscalatedFrom, Spec: spec, Budget: opts.Budget, Compare: opts.Compare}
-	return m.launch(t, task, opts.Role, tierSet)
+	return m.launch(t, task, opts.Role, tierSet, false)
 }
 
 // askSpawn asks the human whether task's session may start, and acts on

@@ -210,6 +210,11 @@ type Task struct {
 	Review      string `json:"review,omitempty"`
 	ReviewState string `json:"reviewState,omitempty"`
 	ReviewOf    string `json:"reviewOf,omitempty"`
+	// Trial is the tier a rule's trial ran it on (route.go). MovedFrom and
+	// MovedTo link a task the user moved to another agent (move.go).
+	Trial     string `json:"trial,omitempty"`
+	MovedFrom string `json:"movedFrom,omitempty"`
+	MovedTo   string `json:"movedTo,omitempty"`
 	// Spec and Report are the structured handoff (handoff.go): what the task
 	// asks for and what its worker reported. Instructions and Result also
 	// hold their text.

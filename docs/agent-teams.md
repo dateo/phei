@@ -411,7 +411,11 @@ A playbook also holds:
 - `rules`: they propose a tier from what a task is, and the first match wins.
   `when` matches a `kind` (docs, change, bug, infra, research), a `risk` (low,
   high) or `filesLt` (fewer entries in the spec's scope). The last rule may be
-  `otherwise`;
+  `otherwise`. A rule may carry a `trial` (`tier`, `every` from 2 to 10): every
+  `every`-th task it matches, counted over all teams on the playbook, runs on
+  the trial's tier instead and keeps it in `trial`. Tasks are counted by the
+  rule's conditions, so reordering rules keeps the count; escalated, moved and
+  review tasks do not count. A trial task that fails escalates like any other;
 - `escalate`: how a failed spawned task climbs the tiers, `afterFailures`
   times (0 to 5) along a `path` of at least two tiers.
 
@@ -440,6 +444,16 @@ spec that names its `kind` and `risk`, and leaves out the agent and the tier:
 - The leader's result message says what phei did. Comparisons and review tasks
   are neither reviewed nor escalated.
 
+**Moving a task.** You (marathon's rebalancing, when an agent nears its usage
+limit) can hand an unfinished spawned task to another agent of its team, and
+of its role. The task ends `cancelled` with `movedTo`; a new task with the same
+instructions, spec, tier and role starts on the agent with `movedFrom`, without
+asking you again. If a session was already working on it, phei tells that
+session to stop, push what it has and send the leader what is done, and tells
+the new task to look for that work. The leader is told either way. A moved
+review task stays the review of its task. Tasks of an A/B comparison do not
+move.
+
 | Request | What it does |
 |---|---|
 | `GET /api/teams/playbooks` | your playbooks, by name |
@@ -448,6 +462,7 @@ spec that names its `kind` and `risk`, and leaves out the agent and the tier:
 | `PUT /api/teams/playbooks/{id}` `{"name", "version", "spec"}` (admin) | save a new version over `version`, the one you read; 409 when someone saved in between. To restore an earlier version, save its `spec` |
 | `DELETE /api/teams/playbooks/{id}` (admin) | remove it; teams started from it keep their last copy |
 | `POST /api/teams` `{"name", "playbook"}` (admin) | start a standing team from a playbook (below) |
+| `POST /api/teams/tasks/{id}/move` `{"agent", "why"?}` (admin) | move an unfinished spawned task to `agent`; answers the task that goes on |
 
 A team started from a playbook gets every role's agents, with the lead role's
 agent first and leading. Its spawn limit is the playbook's `spawn`, or else
